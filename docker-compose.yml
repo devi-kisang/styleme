@@ -1,0 +1,10 @@
+services:
+  styleme:
+    image: ghcr.io/devi-kisang/styleme:latest
+    container_name: styleme-app
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - VM1_API_URL=http://135.235.152.139:8000

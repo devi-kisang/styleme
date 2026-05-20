@@ -1,0 +1,42 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Login to GHCR
+        run: echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u devi-kisang --password-stdin
+
+      - name: Build Docker image
+        run: docker build -t ghcr.io/devi-kisang/styleme:latest .
+
+      - name: Push image to GHCR
+        run: docker push ghcr.io/devi-kisang/styleme:latest
+
+      - name: SSH into VM and deploy
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          script: |
+            # Navigate to the folder containing your docker-compose.yml file on the VM
+            cd /home/${{ secrets.VM_USER }}/styleme-app || cd /var/www/styleme-app
+
+            # Authenticate to download private registry layers
+            echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u devi-kisang --password-stdin
+
+            # Pull down the absolute freshest image layer from GHCR
+            docker compose pull
+
+            # Recreate the container with zero downtime or clean swap configurations
+            docker compose up -d

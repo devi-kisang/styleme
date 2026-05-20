@@ -1,0 +1,1075 @@
+"use client";
+
+import { useState, useEffect, useRef, useCallback } from "react";
+
+// ── Types ──────────────────────────────────────────────────────────────
+interface Garment {
+  id: string;
+  title: string;
+  brand?: string;
+  price: number;
+  image_url: string;
+}
+
+type Phase = "idle" | "processing" | "result";
+
+// ── Garment Card ───────────────────────────────────────────────────────
+function GarmentCard({
+  item,
+  isSelected,
+  onSelect,
+}: {
+  item: Garment;
+  isSelected: boolean;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <div
+      style={{
+        background: "var(--bg-card)",
+        borderRadius: 2,
+        overflow: "hidden",
+        transition: "transform 0.22s ease, box-shadow 0.22s ease",
+      }}
+      onMouseEnter={(e) => {
+        (e.currentTarget as HTMLDivElement).style.transform = "translateY(-4px)";
+        (e.currentTarget as HTMLDivElement).style.boxShadow =
+          "0 12px 36px rgba(28,25,23,0.1)";
+      }}
+      onMouseLeave={(e) => {
+        (e.currentTarget as HTMLDivElement).style.transform = "translateY(0)";
+        (e.currentTarget as HTMLDivElement).style.boxShadow = "none";
+      }}
+    >
+      <div
+        style={{
+          width: "100%",
+          aspectRatio: "2/3",
+          background: "var(--cream)",
+          overflow: "hidden",
+        }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={item.image_url}
+          alt={item.title}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            transition: "transform 0.5s ease",
+            display: "block",
+          }}
+          onError={(e) => {
+            (e.target as HTMLImageElement).src =
+              "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='400' fill='%23ede4d4'%3E%3Crect width='300' height='400'/%3E%3C/svg%3E";
+          }}
+          onMouseEnter={(e) =>
+            ((e.target as HTMLImageElement).style.transform = "scale(1.05)")
+          }
+          onMouseLeave={(e) =>
+            ((e.target as HTMLImageElement).style.transform = "scale(1)")
+          }
+        />
+      </div>
+      <div style={{ padding: "9px 10px 11px" }}>
+        <div
+          style={{
+            fontSize: "8.5px",
+            fontWeight: 600,
+            letterSpacing: "0.13em",
+            textTransform: "uppercase",
+            color: "var(--text-muted)",
+            marginBottom: 3,
+          }}
+        >
+          {item.brand || ""}
+        </div>
+        <div
+          title={item.title}
+          style={{
+            fontSize: "0.78rem",
+            color: "var(--text-head)",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            marginBottom: 3,
+            lineHeight: 1.3,
+          }}
+        >
+          {item.title}
+        </div>
+        <div
+          style={{
+            fontFamily: "var(--font-cormorant), serif",
+            fontSize: "1rem",
+            fontWeight: 500,
+            color: "var(--text-head)",
+            marginBottom: 9,
+          }}
+        >
+          ₹{Number(item.price).toLocaleString("en-IN")}
+        </div>
+        <button
+          onClick={() => onSelect(item.id)}
+          style={{
+            width: "100%",
+            padding: "6px 0",
+            fontFamily: "var(--font-jost), sans-serif",
+            fontSize: "9.5px",
+            fontWeight: 500,
+            letterSpacing: "0.1em",
+            textTransform: "uppercase",
+            border: isSelected ? "1px solid var(--gold)" : "1px solid #c8bfb4",
+            background: isSelected ? "var(--gold)" : "transparent",
+            color: isSelected ? "#fff" : "var(--text-body)",
+            borderRadius: 1,
+            cursor: "pointer",
+            transition: "all 0.18s",
+          }}
+          onMouseEnter={(e) => {
+            if (!isSelected) {
+              (e.currentTarget as HTMLButtonElement).style.borderColor =
+                "var(--text-head)";
+              (e.currentTarget as HTMLButtonElement).style.background =
+                "var(--text-head)";
+              (e.currentTarget as HTMLButtonElement).style.color = "var(--bg)";
+            }
+          }}
+          onMouseLeave={(e) => {
+            if (!isSelected) {
+              (e.currentTarget as HTMLButtonElement).style.borderColor =
+                "#c8bfb4";
+              (e.currentTarget as HTMLButtonElement).style.background =
+                "transparent";
+              (e.currentTarget as HTMLButtonElement).style.color =
+                "var(--text-body)";
+            }
+          }}
+        >
+          {isSelected ? "✓ Selected" : "Try This On"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Main Page ──────────────────────────────────────────────────────────
+export default function Home() {
+  const [garments, setGarments] = useState<Garment[]>([]);
+  const [garmentLoading, setGarmentLoading] = useState(true);
+  const [garmentError, setGarmentError] = useState(false);
+
+  const [selectedGarmentId, setSelectedGarmentId] = useState<string | null>(null);
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [resultUrl, setResultUrl] = useState<string | null>(null);
+  const [currentJobId, setCurrentJobId] = useState<string | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Feedback states
+  const [feedbackStage, setFeedbackStage] = useState<
+    "buttons" | "negative" | "thanks"
+  >("buttons");
+  const [issueType, setIssueType] = useState("blurry");
+  const [customComment, setCustomComment] = useState("");
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // ── Fetch garments ──
+  useEffect(() => {
+    async function fetchGarments() {
+      try {
+        const res = await fetch("/api/garments?limit=100");
+        const result = await res.json();
+        if (result?.data?.length) {
+          setGarments(result.data);
+        } else {
+          setGarmentError(true);
+        }
+      } catch {
+        setGarmentError(true);
+      } finally {
+        setGarmentLoading(false);
+      }
+    }
+    fetchGarments();
+  }, []);
+
+  // ── File helpers ──
+  const applyFile = useCallback((file: File) => {
+    setUploadedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+  }, []);
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files?.[0]) applyFile(e.target.files[0]);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragOver(false);
+    const file = e.dataTransfer.files[0];
+    if (file && file.type.startsWith("image/")) applyFile(file);
+  };
+
+  // ── Try-On flow ──
+  const canStart = !!uploadedFile && !!selectedGarmentId;
+
+  const startTryOn = async () => {
+    if (!uploadedFile || !selectedGarmentId) return;
+    setPhase("processing");
+    resetFeedback();
+
+    const formData = new FormData();
+    formData.append("file", uploadedFile);
+    formData.append("garment_id", selectedGarmentId);
+
+    try {
+      const res = await fetch("/api/tryon/submit", {
+        method: "POST",
+        body: formData,
+      });
+      const job = await res.json();
+      setCurrentJobId(job.id);
+      startPolling(job.id);
+    } catch {
+      alert("Failed to submit job. Check that the API is running.");
+      setPhase("idle");
+    }
+  };
+
+  const startPolling = (jobId: string) => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    pollRef.current = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/tryon/status/${jobId}`);
+        const result = await res.json();
+        if (result.status === "completed") {
+          clearInterval(pollRef.current!);
+          setResultUrl(result.result_image_url);
+          setPhase("result");
+        } else if (result.status === "failed") {
+          clearInterval(pollRef.current!);
+          alert("AI processing failed. Please try again.");
+          setPhase("idle");
+        }
+      } catch (e) {
+        console.error("Polling error", e);
+      }
+    }, 3000);
+  };
+
+  const cancelTryOn = () => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    setCurrentJobId(null);
+    setResultUrl(null);
+    setPhase("idle");
+  };
+
+  // Cleanup polling on unmount
+  useEffect(() => {
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, []);
+
+  // ── Feedback ──
+  const resetFeedback = () => {
+    setFeedbackStage("buttons");
+    setIssueType("blurry");
+    setCustomComment("");
+  };
+
+  const sendFeedback = async (isPositive: boolean) => {
+    try {
+      await fetch("/api/tryon/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          job_id: currentJobId,
+          is_positive: isPositive,
+          issue_type: isPositive ? null : issueType,
+          custom_comment:
+            !isPositive && issueType === "other" ? customComment : null,
+        }),
+      });
+      setFeedbackStage("thanks");
+    } catch (err) {
+      console.error("Feedback error", err);
+    }
+  };
+
+  // ── Render ──
+  return (
+    <>
+      {/* Navbar */}
+      <header
+        style={{
+          height: 52,
+          background: "var(--bg)",
+          borderBottom: "1px solid var(--border)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "0 28px",
+          zIndex: 10,
+          flexShrink: 0,
+        }}
+      >
+        <a
+          href="/"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 7,
+            textDecoration: "none",
+          }}
+        >
+          <span
+            style={{
+              fontFamily: "var(--font-cormorant), serif",
+              fontWeight: 600,
+              fontSize: "1.25rem",
+              color: "var(--text-head)",
+            }}
+          >
+            StyleMe
+          </span>
+          <span
+            style={{
+              fontSize: 9,
+              fontWeight: 600,
+              letterSpacing: "0.1em",
+              background: "var(--gold)",
+              color: "#fff",
+              padding: "2px 5px",
+              borderRadius: 3,
+            }}
+          >
+            AI
+          </span>
+        </a>
+        <nav style={{ display: "flex", gap: 4 }}>
+          {["Stylist", "Wardrobe"].map((label) => (
+            <a
+              key={label}
+              href="#"
+              style={{
+                fontSize: "0.8rem",
+                fontWeight: 500,
+                color: "var(--text-muted)",
+                textDecoration: "none",
+                padding: "5px 14px",
+                borderRadius: 20,
+                transition: "all 0.2s",
+              }}
+              onMouseEnter={(e) => {
+                (e.currentTarget as HTMLAnchorElement).style.color =
+                  "var(--text-head)";
+                (e.currentTarget as HTMLAnchorElement).style.background =
+                  "var(--cream)";
+              }}
+              onMouseLeave={(e) => {
+                (e.currentTarget as HTMLAnchorElement).style.color =
+                  "var(--text-muted)";
+                (e.currentTarget as HTMLAnchorElement).style.background =
+                  "transparent";
+              }}
+            >
+              {label}
+            </a>
+          ))}
+          <a
+            href="/"
+            style={{
+              fontSize: "0.8rem",
+              fontWeight: 500,
+              color: "#fff",
+              textDecoration: "none",
+              padding: "5px 14px",
+              borderRadius: 20,
+              background: "var(--text-head)",
+              display: "flex",
+              alignItems: "center",
+              gap: 5,
+            }}
+          >
+            Try On{" "}
+            <span
+              style={{
+                fontSize: 8,
+                fontWeight: 700,
+                letterSpacing: "0.1em",
+                background: "rgba(255,255,255,0.2)",
+                padding: "1px 4px",
+                borderRadius: 2,
+              }}
+            >
+              BETA
+            </span>
+          </a>
+        </nav>
+      </header>
+
+      {/* Main layout */}
+      <div
+        style={{
+          display: "flex",
+          height: "calc(100vh - 52px)",
+          overflow: "hidden",
+        }}
+      >
+        {/* ── Left: Catalog 70% ── */}
+        <div
+          style={{
+            width: "70%",
+            padding: "18px 22px",
+            overflowY: "auto",
+            borderRight: "1px solid var(--border)",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "baseline",
+              gap: 12,
+              marginBottom: 16,
+            }}
+          >
+            <h1
+              style={{
+                fontFamily: "var(--font-cormorant), serif",
+                fontSize: "1.55rem",
+                fontWeight: 400,
+                color: "var(--text-head)",
+                lineHeight: 1,
+              }}
+            >
+              The Catalog
+            </h1>
+            <span style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
+              Select any piece to try it on instantly with AI
+            </span>
+          </div>
+
+          {/* Grid */}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(155px, 1fr))",
+              gap: 10,
+            }}
+          >
+            {garmentLoading && (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  height: 200,
+                  gap: 12,
+                  gridColumn: "1 / -1",
+                }}
+              >
+                <div
+                  className="spinner"
+                  style={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: "50%",
+                    border: "2px solid var(--border)",
+                    borderTopColor: "var(--gold)",
+                  }}
+                />
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  Loading catalog…
+                </span>
+              </div>
+            )}
+            {garmentError && (
+              <p
+                style={{
+                  gridColumn: "1 / -1",
+                  textAlign: "center",
+                  color: "#ef4444",
+                  fontSize: 13,
+                }}
+              >
+                Could not load catalog. Check API connection.
+              </p>
+            )}
+            {!garmentLoading &&
+              !garmentError &&
+              garments.length === 0 && (
+                <p
+                  style={{
+                    gridColumn: "1 / -1",
+                    textAlign: "center",
+                    color: "var(--text-muted)",
+                    fontSize: 13,
+                  }}
+                >
+                  No garments found.
+                </p>
+              )}
+            {garments.map((item) => (
+              <GarmentCard
+                key={item.id}
+                item={item}
+                isSelected={selectedGarmentId === item.id}
+                onSelect={(id) => {
+                  setSelectedGarmentId(id);
+                }}
+              />
+            ))}
+          </div>
+        </div>
+
+        {/* ── Right: Try-On Studio 30% ── */}
+        <div
+          style={{
+            width: "30%",
+            display: "flex",
+            flexDirection: "column",
+            background: "var(--bg-card)",
+          }}
+        >
+          {/* Controls */}
+          <div
+            style={{
+              padding: "18px 20px",
+              borderBottom: "1px solid var(--border)",
+              background: "var(--cream)",
+              flexShrink: 0,
+            }}
+          >
+            <p
+              style={{
+                fontFamily: "var(--font-cormorant), serif",
+                fontSize: "1.05rem",
+                fontWeight: 600,
+                color: "var(--text-head)",
+                marginBottom: 14,
+              }}
+            >
+              Try-On Studio
+            </p>
+
+            <span
+              style={{
+                fontSize: 9,
+                fontWeight: 600,
+                letterSpacing: "0.12em",
+                textTransform: "uppercase",
+                color: "var(--text-muted)",
+                display: "block",
+                marginBottom: 7,
+              }}
+            >
+              Your Photo
+            </span>
+
+            {/* Upload zone */}
+            <div
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={handleDrop}
+              style={{
+                border: dragOver
+                  ? "2px dashed var(--gold)"
+                  : "2px dashed var(--border)",
+                borderRadius: 2,
+                background: dragOver ? "#b8935a08" : "var(--bg)",
+                cursor: "pointer",
+                transition: "all 0.2s",
+                overflow: "hidden",
+                position: "relative",
+                minHeight: previewUrl ? 130 : 100,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {!previewUrl ? (
+                <div style={{ textAlign: "center", padding: 18 }}>
+                  <div style={{ color: "var(--text-muted)", marginBottom: 6 }}>
+                    <svg
+                      width="22"
+                      height="22"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                    >
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="17 8 12 3 7 8" />
+                      <line x1="12" y1="3" x2="12" y2="15" />
+                    </svg>
+                  </div>
+                  <p
+                    style={{
+                      fontSize: 11,
+                      color: "var(--text-muted)",
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    Drag & drop or click to upload
+                  </p>
+                  <p
+                    style={{
+                      fontSize: 10,
+                      color: "var(--text-muted)",
+                      opacity: 0.6,
+                      marginTop: 3,
+                    }}
+                  >
+                    Front-facing · JPG, PNG, WEBP
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={previewUrl}
+                    alt="Your photo"
+                    style={{
+                      width: "100%",
+                      maxHeight: 140,
+                      objectFit: "cover",
+                      display: "block",
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      background: "rgba(28,25,23,0.4)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      opacity: 0,
+                      transition: "opacity 0.2s",
+                    }}
+                    onMouseEnter={(e) =>
+                      ((e.currentTarget as HTMLDivElement).style.opacity = "1")
+                    }
+                    onMouseLeave={(e) =>
+                      ((e.currentTarget as HTMLDivElement).style.opacity = "0")
+                    }
+                  >
+                    <span
+                      style={{
+                        fontSize: 10,
+                        letterSpacing: "0.12em",
+                        textTransform: "uppercase",
+                        color: "#fff",
+                        fontWeight: 500,
+                      }}
+                    >
+                      Change Photo
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              style={{ display: "none" }}
+              onChange={handleFileSelect}
+            />
+
+            <p
+              style={{
+                fontSize: 11,
+                color: selectedGarmentId ? "var(--gold)" : "var(--text-muted)",
+                marginTop: 9,
+                minHeight: 15,
+              }}
+            >
+              {selectedGarmentId
+                ? "✓ Garment selected — ready to try on"
+                : "← Select a garment from the catalog"}
+            </p>
+
+            <div style={{ display: "flex", gap: 8, marginTop: 11 }}>
+              {(phase === "processing" || phase === "result") && (
+                <button
+                  onClick={cancelTryOn}
+                  style={{
+                    padding: "9px 12px",
+                    fontFamily: "var(--font-jost), sans-serif",
+                    fontSize: 10,
+                    fontWeight: 500,
+                    letterSpacing: "0.1em",
+                    textTransform: "uppercase",
+                    border: "1px solid #fca5a5",
+                    color: "#ef4444",
+                    background: "transparent",
+                    borderRadius: 2,
+                    cursor: "pointer",
+                    transition: "background 0.2s",
+                  }}
+                  onMouseEnter={(e) =>
+                    ((e.currentTarget as HTMLButtonElement).style.background =
+                      "#fef2f2")
+                  }
+                  onMouseLeave={(e) =>
+                    ((e.currentTarget as HTMLButtonElement).style.background =
+                      "transparent")
+                  }
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                onClick={startTryOn}
+                disabled={!canStart}
+                style={{
+                  flex: 1,
+                  padding: "9px 0",
+                  fontFamily: "var(--font-jost), sans-serif",
+                  fontSize: 10,
+                  fontWeight: 600,
+                  letterSpacing: "0.12em",
+                  textTransform: "uppercase",
+                  background: "var(--text-head)",
+                  color: "var(--bg)",
+                  border: "none",
+                  borderRadius: 2,
+                  cursor: canStart ? "pointer" : "not-allowed",
+                  opacity: canStart ? 1 : 0.3,
+                  transition: "opacity 0.2s",
+                }}
+              >
+                Try It On
+              </button>
+            </div>
+          </div>
+
+          {/* Result display */}
+          <div
+            style={{
+              flex: 1,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 20,
+              textAlign: "center",
+              overflowY: "auto",
+            }}
+          >
+            {/* Idle */}
+            {phase === "idle" && (
+              <div>
+                <div
+                  style={{
+                    width: 48,
+                    height: 48,
+                    borderRadius: "50%",
+                    background: "var(--cream)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    margin: "0 auto 12px",
+                  }}
+                >
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="var(--text-muted)"
+                    strokeWidth="1.5"
+                  >
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M12 8v4l3 3" />
+                  </svg>
+                </div>
+                <p
+                  style={{
+                    fontSize: 12,
+                    color: "var(--text-muted)",
+                    lineHeight: 1.6,
+                    maxWidth: 170,
+                  }}
+                >
+                  Upload your photo and select a garment to see the AI result
+                </p>
+              </div>
+            )}
+
+            {/* Processing */}
+            {phase === "processing" && (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: 12,
+                }}
+              >
+                <div
+                  className="spinner"
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: "50%",
+                    border: "2px solid var(--border)",
+                    borderTopColor: "var(--gold)",
+                  }}
+                />
+                <p style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  Processing try-on…
+                </p>
+                <p
+                  style={{
+                    fontSize: 10,
+                    color: "var(--text-muted)",
+                    opacity: 0.6,
+                  }}
+                >
+                  Usually takes ~3 minutes
+                </p>
+              </div>
+            )}
+
+            {/* Result */}
+            {phase === "result" && resultUrl && (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={resultUrl}
+                  alt="VTON Result"
+                  className="fade-in"
+                  style={{
+                    width: "100%",
+                    borderRadius: 2,
+                    objectFit: "contain",
+                    maxHeight: "58vh",
+                  }}
+                />
+
+                {/* Feedback */}
+                <div style={{ marginTop: 14, width: "100%" }}>
+                  <p
+                    style={{
+                      fontSize: 11,
+                      color: "var(--text-muted)",
+                      textAlign: "center",
+                      marginBottom: 9,
+                    }}
+                  >
+                    How does the result look?
+                  </p>
+
+                  {feedbackStage === "buttons" && (
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        onClick={() => sendFeedback(true)}
+                        style={{
+                          flex: 1,
+                          padding: 7,
+                          fontFamily: "var(--font-jost), sans-serif",
+                          fontSize: 12,
+                          fontWeight: 500,
+                          borderRadius: 2,
+                          cursor: "pointer",
+                          border: "1px solid var(--border)",
+                          background: "var(--bg)",
+                          color: "var(--text-body)",
+                          transition: "all 0.2s",
+                        }}
+                        onMouseEnter={(e) => {
+                          (e.currentTarget as HTMLButtonElement).style.background =
+                            "#ecfdf5";
+                          (e.currentTarget as HTMLButtonElement).style.borderColor =
+                            "#6ee7b7";
+                        }}
+                        onMouseLeave={(e) => {
+                          (e.currentTarget as HTMLButtonElement).style.background =
+                            "var(--bg)";
+                          (e.currentTarget as HTMLButtonElement).style.borderColor =
+                            "var(--border)";
+                        }}
+                      >
+                        👍 Good
+                      </button>
+                      <button
+                        onClick={() => setFeedbackStage("negative")}
+                        style={{
+                          flex: 1,
+                          padding: 7,
+                          fontFamily: "var(--font-jost), sans-serif",
+                          fontSize: 12,
+                          fontWeight: 500,
+                          borderRadius: 2,
+                          cursor: "pointer",
+                          border: "1px solid var(--border)",
+                          background: "var(--bg)",
+                          color: "var(--text-body)",
+                          transition: "all 0.2s",
+                        }}
+                        onMouseEnter={(e) => {
+                          (e.currentTarget as HTMLButtonElement).style.background =
+                            "#fef2f2";
+                          (e.currentTarget as HTMLButtonElement).style.borderColor =
+                            "#fca5a5";
+                        }}
+                        onMouseLeave={(e) => {
+                          (e.currentTarget as HTMLButtonElement).style.background =
+                            "var(--bg)";
+                          (e.currentTarget as HTMLButtonElement).style.borderColor =
+                            "var(--border)";
+                        }}
+                      >
+                        👎 Bad
+                      </button>
+                    </div>
+                  )}
+
+                  {feedbackStage === "negative" && (
+                    <div style={{ textAlign: "left" }}>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          letterSpacing: "0.1em",
+                          textTransform: "uppercase",
+                          color: "var(--text-muted)",
+                          marginBottom: 5,
+                          display: "block",
+                        }}
+                      >
+                        What went wrong?
+                      </span>
+                      <select
+                        value={issueType}
+                        onChange={(e) => setIssueType(e.target.value)}
+                        style={{
+                          width: "100%",
+                          padding: "7px 9px",
+                          fontFamily: "var(--font-jost), sans-serif",
+                          fontSize: 12,
+                          border: "1px solid var(--border)",
+                          borderRadius: 2,
+                          background: "var(--bg)",
+                          color: "var(--text-body)",
+                          marginBottom: 9,
+                          outline: "none",
+                        }}
+                      >
+                        <option value="blurry">Image is blurry or distorted</option>
+                        <option value="bad_pose">Body pose looks unnatural</option>
+                        <option value="garment_mismatch">
+                          Garment doesn&apos;t fit right
+                        </option>
+                        <option value="other">Other (Please specify)</option>
+                      </select>
+
+                      {issueType === "other" && (
+                        <textarea
+                          value={customComment}
+                          onChange={(e) => setCustomComment(e.target.value)}
+                          placeholder="Tell us what went wrong..."
+                          rows={3}
+                          style={{
+                            width: "100%",
+                            padding: "7px 9px",
+                            fontFamily: "var(--font-jost), sans-serif",
+                            fontSize: 12,
+                            border: "1px solid var(--border)",
+                            borderRadius: 2,
+                            background: "var(--bg)",
+                            color: "var(--text-body)",
+                            marginBottom: 9,
+                            outline: "none",
+                            resize: "vertical",
+                          }}
+                        />
+                      )}
+
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <button
+                          onClick={() => setFeedbackStage("buttons")}
+                          style={{
+                            flex: 1,
+                            padding: 8,
+                            fontFamily: "var(--font-jost), sans-serif",
+                            fontSize: 10,
+                            fontWeight: 500,
+                            letterSpacing: "0.1em",
+                            textTransform: "uppercase",
+                            border: "1px solid var(--border)",
+                            background: "transparent",
+                            color: "var(--text-muted)",
+                            borderRadius: 2,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Back
+                        </button>
+                        <button
+                          onClick={() => sendFeedback(false)}
+                          style={{
+                            flex: 2,
+                            padding: 8,
+                            fontFamily: "var(--font-jost), sans-serif",
+                            fontSize: 10,
+                            fontWeight: 600,
+                            letterSpacing: "0.1em",
+                            textTransform: "uppercase",
+                            background: "var(--text-head)",
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: 2,
+                            cursor: "pointer",
+                            transition: "opacity 0.2s",
+                          }}
+                          onMouseEnter={(e) =>
+                            ((e.currentTarget as HTMLButtonElement).style.opacity =
+                              "0.8")
+                          }
+                          onMouseLeave={(e) =>
+                            ((e.currentTarget as HTMLButtonElement).style.opacity =
+                              "1")
+                          }
+                        >
+                          Submit
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {feedbackStage === "thanks" && (
+                    <p
+                      style={{
+                        fontSize: 12,
+                        color: "#059669",
+                        fontWeight: 500,
+                        textAlign: "center",
+                        marginTop: 10,
+                      }}
+                    >
+                      ✓ Thanks for your feedback
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
