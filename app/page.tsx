@@ -13,15 +13,37 @@ interface Garment {
 
 type Phase = "idle" | "processing" | "result";
 
+// Stylist message types
+interface SuggestionCard {
+  garment_id: string;
+  reason: string;
+}
+
+interface StylistMessage {
+  role: "user" | "assistant";
+  content: string;
+  suggestions?: SuggestionCard[];
+  streaming?: boolean;
+}
+
+// Session context passed to the stylist
+interface SessionContext {
+  selected_garment: Garment | null;
+  viewed_garment_ids: string[];
+  last_feedback: { job_id: string | null; is_positive: boolean | null };
+}
+
 // ── Garment Card ───────────────────────────────────────────────────────
 function GarmentCard({
   item,
   isSelected,
   onSelect,
+  onView,
 }: {
   item: Garment;
   isSelected: boolean;
   onSelect: (id: string) => void;
+  onView: (id: string) => void;
 }) {
   return (
     <div
@@ -32,6 +54,7 @@ function GarmentCard({
         transition: "transform 0.22s ease, box-shadow 0.22s ease",
       }}
       onMouseEnter={(e) => {
+        onView(item.id);
         (e.currentTarget as HTMLDivElement).style.transform = "translateY(-4px)";
         (e.currentTarget as HTMLDivElement).style.boxShadow =
           "0 12px 36px rgba(28,25,23,0.1)";
@@ -154,6 +177,718 @@ function GarmentCard({
   );
 }
 
+// ── Inline Suggestion Card (inside stylist messages) ───────────────────
+function StylistSuggestionCard({
+  garment,
+  reason,
+  isSelected,
+  onSelect,
+  onView,
+}: {
+  garment: Garment;
+  reason: string;
+  isSelected: boolean;
+  onSelect: (id: string) => void;
+  onView: (id: string) => void;
+}) {
+  return (
+    <div
+      onMouseEnter={() => onView(garment.id)}
+      style={{
+        display: "flex",
+        gap: 8,
+        background: isSelected ? "rgba(184,147,90,0.06)" : "var(--bg)",
+        border: isSelected
+          ? "1px solid rgba(184,147,90,0.4)"
+          : "1px solid var(--border)",
+        borderRadius: 3,
+        padding: "8px 9px",
+        marginTop: 7,
+        transition: "all 0.2s",
+        cursor: "pointer",
+      }}
+      onClick={() => onSelect(garment.id)}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={garment.image_url}
+        alt={garment.title}
+        style={{
+          width: 42,
+          height: 56,
+          objectFit: "cover",
+          borderRadius: 2,
+          flexShrink: 0,
+          background: "var(--cream)",
+        }}
+        onError={(e) => {
+          (e.target as HTMLImageElement).src =
+            "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='42' height='56' fill='%23ede4d4'%3E%3Crect width='42' height='56'/%3E%3C/svg%3E";
+        }}
+      />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        {garment.brand && (
+          <div
+            style={{
+              fontSize: "7.5px",
+              fontWeight: 600,
+              letterSpacing: "0.12em",
+              textTransform: "uppercase",
+              color: "var(--text-muted)",
+              marginBottom: 2,
+            }}
+          >
+            {garment.brand}
+          </div>
+        )}
+        <div
+          style={{
+            fontSize: "0.7rem",
+            color: "var(--text-head)",
+            lineHeight: 1.3,
+            marginBottom: 3,
+            overflow: "hidden",
+            display: "-webkit-box",
+            WebkitLineClamp: 2 as number,
+            WebkitBoxOrient: "vertical" as const,
+          }}
+        >
+          {garment.title}
+        </div>
+        <div
+          style={{
+            fontFamily: "var(--font-cormorant), serif",
+            fontSize: "0.85rem",
+            fontWeight: 500,
+            color: "var(--gold)",
+            marginBottom: 4,
+          }}
+        >
+          ₹{Number(garment.price).toLocaleString("en-IN")}
+        </div>
+        <div
+          style={{
+            fontSize: "0.65rem",
+            color: "var(--text-muted)",
+            lineHeight: 1.4,
+            fontStyle: "italic",
+          }}
+        >
+          {reason}
+        </div>
+      </div>
+      {isSelected && (
+        <div
+          style={{
+            width: 16,
+            height: 16,
+            borderRadius: "50%",
+            background: "var(--gold)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            alignSelf: "flex-start",
+            marginTop: 2,
+          }}
+        >
+          <svg width="8" height="8" viewBox="0 0 12 12" fill="none">
+            <path
+              d="M2 6l3 3 5-5"
+              stroke="#fff"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Stylist Panel ──────────────────────────────────────────────────────
+function StylistPanel({
+  garments,
+  sessionCtx,
+  selectedGarmentId,
+  onSelectGarment,
+  onViewGarment,
+}: {
+  garments: Garment[];
+  sessionCtx: SessionContext;
+  selectedGarmentId: string | null;
+  onSelectGarment: (id: string) => void;
+  onViewGarment: (id: string) => void;
+}) {
+  const [messages, setMessages] = useState<StylistMessage[]>([
+    {
+      role: "assistant",
+      content:
+        "Hello! I'm your AI stylist. Tell me about your style, occasion, or what you're looking for — I'll suggest pieces from the catalog and help you put together the perfect look.",
+    },
+  ]);
+  const [input, setInput] = useState("");
+  const [isStreaming, setIsStreaming] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  // Auto-scroll to bottom
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  // Auto-resize textarea
+  const resizeTextarea = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 96) + "px";
+  };
+
+  const sendMessage = useCallback(async () => {
+    const text = input.trim();
+    if (!text || isStreaming) return;
+
+    setInput("");
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
+
+    // Build conversation history for API (exclude streaming placeholder)
+    const history = messages
+      .filter((m) => !m.streaming)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    const userMsg: StylistMessage = { role: "user", content: text };
+    const assistantPlaceholder: StylistMessage = {
+      role: "assistant",
+      content: "",
+      streaming: true,
+    };
+
+    setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
+    setIsStreaming(true);
+
+    abortRef.current = new AbortController();
+
+    try {
+      const res = await fetch("/api/stylist/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: abortRef.current.signal,
+        body: JSON.stringify({
+          message: text,
+          history,
+          context: {
+            selected_garment: sessionCtx.selected_garment
+              ? {
+                  id: sessionCtx.selected_garment.id,
+                  title: sessionCtx.selected_garment.title,
+                  brand: sessionCtx.selected_garment.brand,
+                  price: sessionCtx.selected_garment.price,
+                }
+              : null,
+            viewed_garment_ids: sessionCtx.viewed_garment_ids.slice(-20),
+            last_feedback: sessionCtx.last_feedback,
+            catalog_summary: garments.slice(0, 50).map((g) => ({
+              id: g.id,
+              title: g.title,
+              brand: g.brand,
+              price: g.price,
+            })),
+          },
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error(`API error ${res.status}`);
+      }
+
+      const contentType = res.headers.get("content-type") || "";
+
+      // ── SSE streaming path ──
+      if (contentType.includes("text/event-stream")) {
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let accumulated = "";
+        let finalSuggestions: SuggestionCard[] = [];
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+
+          for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            const data = line.slice(6).trim();
+            if (data === "[DONE]") break;
+            try {
+              const parsed = JSON.parse(data);
+              if (parsed.token) {
+                accumulated += parsed.token;
+                setMessages((prev) => {
+                  const next = [...prev];
+                  next[next.length - 1] = {
+                    role: "assistant",
+                    content: accumulated,
+                    streaming: true,
+                  };
+                  return next;
+                });
+              }
+              if (parsed.suggestions) {
+                finalSuggestions = parsed.suggestions;
+              }
+            } catch {
+              // ignore malformed SSE lines
+            }
+          }
+        }
+
+        setMessages((prev) => {
+          const next = [...prev];
+          next[next.length - 1] = {
+            role: "assistant",
+            content: accumulated,
+            suggestions: finalSuggestions,
+            streaming: false,
+          };
+          return next;
+        });
+      } else {
+        // ── JSON fallback path ──
+        const data = await res.json();
+        setMessages((prev) => {
+          const next = [...prev];
+          next[next.length - 1] = {
+            role: "assistant",
+            content: data.message || data.content || "No response.",
+            suggestions: data.suggestions || [],
+            streaming: false,
+          };
+          return next;
+        });
+      }
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "AbortError") return;
+      const errorText =
+        err instanceof Error && err.message.includes("502")
+          ? "Stylist service is not yet available. The backend is being set up."
+          : "Something went wrong. Please try again.";
+      setMessages((prev) => {
+        const next = [...prev];
+        next[next.length - 1] = {
+          role: "assistant",
+          content: errorText,
+          streaming: false,
+        };
+        return next;
+      });
+    } finally {
+      setIsStreaming(false);
+    }
+  }, [input, isStreaming, messages, sessionCtx, garments]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  };
+
+  // Garment lookup map
+  const garmentMap = new Map(garments.map((g) => [g.id, g]));
+
+  return (
+    <div
+      style={{
+        width: "20%",
+        display: "flex",
+        flexDirection: "column",
+        borderRight: "1px solid var(--border)",
+        background: "var(--bg)",
+        position: "relative",
+      }}
+    >
+      {/* Header */}
+      <div
+        style={{
+          padding: "14px 16px 13px",
+          borderBottom: "1px solid var(--border)",
+          background: "var(--cream)",
+          flexShrink: 0,
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 7,
+            marginBottom: 3,
+          }}
+        >
+          <div
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: "50%",
+              background: isStreaming ? "var(--gold)" : "#22c55e",
+              boxShadow: isStreaming
+                ? "0 0 0 2px rgba(184,147,90,0.25)"
+                : "0 0 0 2px rgba(34,197,94,0.2)",
+              transition: "all 0.3s",
+            }}
+          />
+          <span
+            style={{
+              fontFamily: "var(--font-cormorant), serif",
+              fontSize: "1rem",
+              fontWeight: 600,
+              color: "var(--text-head)",
+              letterSpacing: "0.01em",
+            }}
+          >
+            AI Stylist
+          </span>
+        </div>
+        <p
+          style={{
+            fontSize: "0.68rem",
+            color: "var(--text-muted)",
+            lineHeight: 1.4,
+          }}
+        >
+          Powered by Gemma 3 · Context-aware
+        </p>
+
+        {/* Live context pills */}
+        {(sessionCtx.selected_garment || sessionCtx.last_feedback.is_positive !== null) && (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 4,
+              marginTop: 8,
+            }}
+          >
+            {sessionCtx.selected_garment && (
+              <span
+                style={{
+                  fontSize: "0.6rem",
+                  fontWeight: 500,
+                  letterSpacing: "0.08em",
+                  textTransform: "uppercase",
+                  background: "rgba(184,147,90,0.12)",
+                  color: "var(--gold-dark)",
+                  padding: "2px 6px",
+                  borderRadius: 20,
+                  maxWidth: "100%",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+                title={sessionCtx.selected_garment.title}
+              >
+                ✦ {sessionCtx.selected_garment.title}
+              </span>
+            )}
+            {sessionCtx.last_feedback.is_positive !== null && (
+              <span
+                style={{
+                  fontSize: "0.6rem",
+                  fontWeight: 500,
+                  letterSpacing: "0.08em",
+                  textTransform: "uppercase",
+                  background: sessionCtx.last_feedback.is_positive
+                    ? "rgba(34,197,94,0.1)"
+                    : "rgba(239,68,68,0.1)",
+                  color: sessionCtx.last_feedback.is_positive
+                    ? "#16a34a"
+                    : "#dc2626",
+                  padding: "2px 6px",
+                  borderRadius: 20,
+                }}
+              >
+                {sessionCtx.last_feedback.is_positive
+                  ? "✓ Last try-on: good"
+                  : "✗ Last try-on: poor"}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Messages */}
+      <div
+        style={{
+          flex: 1,
+          overflowY: "auto",
+          padding: "14px 14px 8px",
+          display: "flex",
+          flexDirection: "column",
+          gap: 12,
+        }}
+      >
+        {messages.map((msg, idx) => (
+          <div key={idx}>
+            {msg.role === "user" ? (
+              /* User bubble */
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <div
+                  style={{
+                    background: "var(--text-head)",
+                    color: "var(--bg)",
+                    borderRadius: "12px 12px 2px 12px",
+                    padding: "8px 11px",
+                    fontSize: "0.72rem",
+                    lineHeight: 1.55,
+                    maxWidth: "85%",
+                    fontFamily: "var(--font-jost), sans-serif",
+                  }}
+                >
+                  {msg.content}
+                </div>
+              </div>
+            ) : (
+              /* Assistant bubble */
+              <div style={{ display: "flex", gap: 7, alignItems: "flex-start" }}>
+                {/* Avatar */}
+                <div
+                  style={{
+                    width: 22,
+                    height: 22,
+                    borderRadius: "50%",
+                    background: "var(--cream)",
+                    border: "1px solid var(--border)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    marginTop: 1,
+                  }}
+                >
+                  <svg
+                    width="10"
+                    height="10"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="var(--gold)"
+                    strokeWidth="2"
+                  >
+                    <path d="M12 2L2 7l10 5 10-5-10-5z" />
+                    <path d="M2 17l10 5 10-5" />
+                    <path d="M2 12l10 5 10-5" />
+                  </svg>
+                </div>
+
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div
+                    style={{
+                      fontSize: "0.72rem",
+                      color: "var(--text-body)",
+                      lineHeight: 1.6,
+                      fontFamily: "var(--font-jost), sans-serif",
+                    }}
+                  >
+                    {msg.content}
+                    {msg.streaming && (
+                      <span
+                        style={{
+                          display: "inline-block",
+                          width: 2,
+                          height: 11,
+                          background: "var(--gold)",
+                          marginLeft: 2,
+                          verticalAlign: "text-bottom",
+                          animation: "cursorBlink 0.8s step-end infinite",
+                        }}
+                      />
+                    )}
+                  </div>
+
+                  {/* Inline suggestion cards */}
+                  {!msg.streaming &&
+                    msg.suggestions &&
+                    msg.suggestions.length > 0 && (
+                      <div style={{ marginTop: 2 }}>
+                        {msg.suggestions.map((s) => {
+                          const g = garmentMap.get(s.garment_id);
+                          if (!g) return null;
+                          return (
+                            <StylistSuggestionCard
+                              key={s.garment_id}
+                              garment={g}
+                              reason={s.reason}
+                              isSelected={selectedGarmentId === s.garment_id}
+                              onSelect={onSelectGarment}
+                              onView={onViewGarment}
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+
+        {/* Streaming typing indicator (before first token arrives) */}
+        {isStreaming && messages[messages.length - 1]?.content === "" && (
+          <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
+            <div
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: "50%",
+                background: "var(--cream)",
+                border: "1px solid var(--border)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              <svg
+                width="10"
+                height="10"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="var(--gold)"
+                strokeWidth="2"
+              >
+                <path d="M12 2L2 7l10 5 10-5-10-5z" />
+                <path d="M2 17l10 5 10-5" />
+                <path d="M2 12l10 5 10-5" />
+              </svg>
+            </div>
+            <div style={{ display: "flex", gap: 3, paddingTop: 4 }}>
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  style={{
+                    width: 4,
+                    height: 4,
+                    borderRadius: "50%",
+                    background: "var(--text-muted)",
+                    display: "inline-block",
+                    animation: `typingDot 1.2s ease-in-out ${i * 0.2}s infinite`,
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Input area */}
+      <div
+        style={{
+          padding: "10px 12px 12px",
+          borderTop: "1px solid var(--border)",
+          background: "var(--cream)",
+          flexShrink: 0,
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            gap: 7,
+            alignItems: "flex-end",
+            background: "var(--bg)",
+            border: "1px solid var(--border)",
+            borderRadius: 6,
+            padding: "7px 9px 7px 11px",
+            transition: "border-color 0.2s",
+          }}
+          onFocusCapture={(e) => {
+            (e.currentTarget as HTMLDivElement).style.borderColor = "var(--gold)";
+          }}
+          onBlurCapture={(e) => {
+            (e.currentTarget as HTMLDivElement).style.borderColor =
+              "var(--border)";
+          }}
+        >
+          <textarea
+            ref={textareaRef}
+            value={input}
+            onChange={(e) => {
+              setInput(e.target.value);
+              resizeTextarea();
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder="Ask your stylist…"
+            rows={1}
+            style={{
+              flex: 1,
+              background: "transparent",
+              border: "none",
+              outline: "none",
+              resize: "none",
+              fontFamily: "var(--font-jost), sans-serif",
+              fontSize: "0.72rem",
+              color: "var(--text-body)",
+              lineHeight: 1.5,
+              minHeight: 20,
+              maxHeight: 96,
+              overflow: "hidden",
+            }}
+          />
+          <button
+            onClick={sendMessage}
+            disabled={!input.trim() || isStreaming}
+            style={{
+              width: 26,
+              height: 26,
+              borderRadius: 4,
+              background:
+                input.trim() && !isStreaming ? "var(--text-head)" : "var(--border)",
+              border: "none",
+              cursor: input.trim() && !isStreaming ? "pointer" : "not-allowed",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+              transition: "background 0.18s",
+            }}
+          >
+            <svg
+              width="11"
+              height="11"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke={input.trim() && !isStreaming ? "var(--bg)" : "var(--text-muted)"}
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <line x1="22" y1="2" x2="11" y2="13" />
+              <polygon points="22 2 15 22 11 13 2 9 22 2" />
+            </svg>
+          </button>
+        </div>
+        <p
+          style={{
+            fontSize: "0.58rem",
+            color: "var(--text-muted)",
+            marginTop: 5,
+            opacity: 0.7,
+            textAlign: "center",
+          }}
+        >
+          ↵ send · shift+↵ newline
+        </p>
+      </div>
+    </div>
+  );
+}
+
 // ── Main Page ──────────────────────────────────────────────────────────
 export default function Home() {
   const [garments, setGarments] = useState<Garment[]>([]);
@@ -161,6 +896,7 @@ export default function Home() {
   const [garmentError, setGarmentError] = useState(false);
 
   const [selectedGarmentId, setSelectedGarmentId] = useState<string | null>(null);
+  const [viewedGarmentIds, setViewedGarmentIds] = useState<string[]>([]);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -176,8 +912,30 @@ export default function Home() {
   >("buttons");
   const [issueType, setIssueType] = useState("blurry");
   const [customComment, setCustomComment] = useState("");
+  const [lastFeedback, setLastFeedback] = useState<{
+    job_id: string | null;
+    is_positive: boolean | null;
+  }>({ job_id: null, is_positive: null });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // ── Session context for stylist ──
+  const selectedGarment =
+    garments.find((g) => g.id === selectedGarmentId) ?? null;
+
+  const sessionCtx: SessionContext = {
+    selected_garment: selectedGarment,
+    viewed_garment_ids: viewedGarmentIds,
+    last_feedback: lastFeedback,
+  };
+
+  // ── Track viewed garments ──
+  const handleViewGarment = useCallback((id: string) => {
+    setViewedGarmentIds((prev) => {
+      if (prev.includes(id)) return prev;
+      return [...prev, id];
+    });
+  }, []);
 
   // ── Fetch garments ──
   useEffect(() => {
@@ -298,6 +1056,7 @@ export default function Home() {
         }),
       });
       setFeedbackStage("thanks");
+      setLastFeedback({ job_id: currentJobId, is_positive: isPositive });
     } catch (err) {
       console.error("Feedback error", err);
     }
@@ -306,6 +1065,18 @@ export default function Home() {
   // ── Render ──
   return (
     <>
+      {/* Keyframe injection */}
+      <style>{`
+        @keyframes cursorBlink {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0; }
+        }
+        @keyframes typingDot {
+          0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+          30% { transform: translateY(-4px); opacity: 1; }
+        }
+      `}</style>
+
       {/* Navbar */}
       <header
         style={{
@@ -415,7 +1186,7 @@ export default function Home() {
         </nav>
       </header>
 
-      {/* Main layout */}
+      {/* Main layout — 3 columns */}
       <div
         style={{
           display: "flex",
@@ -423,10 +1194,19 @@ export default function Home() {
           overflow: "hidden",
         }}
       >
-        {/* ── Left: Catalog 70% ── */}
+        {/* ── Left: AI Stylist 20% ── */}
+        <StylistPanel
+          garments={garments}
+          sessionCtx={sessionCtx}
+          selectedGarmentId={selectedGarmentId}
+          onSelectGarment={(id) => setSelectedGarmentId(id)}
+          onViewGarment={handleViewGarment}
+        />
+
+        {/* ── Middle: Catalog 60% ── */}
         <div
           style={{
-            width: "70%",
+            flex: 1,
             padding: "18px 22px",
             overflowY: "auto",
             borderRight: "1px solid var(--border)",
@@ -503,37 +1283,34 @@ export default function Home() {
                 Could not load catalog. Check API connection.
               </p>
             )}
-            {!garmentLoading &&
-              !garmentError &&
-              garments.length === 0 && (
-                <p
-                  style={{
-                    gridColumn: "1 / -1",
-                    textAlign: "center",
-                    color: "var(--text-muted)",
-                    fontSize: 13,
-                  }}
-                >
-                  No garments found.
-                </p>
-              )}
+            {!garmentLoading && !garmentError && garments.length === 0 && (
+              <p
+                style={{
+                  gridColumn: "1 / -1",
+                  textAlign: "center",
+                  color: "var(--text-muted)",
+                  fontSize: 13,
+                }}
+              >
+                No garments found.
+              </p>
+            )}
             {garments.map((item) => (
               <GarmentCard
                 key={item.id}
                 item={item}
                 isSelected={selectedGarmentId === item.id}
-                onSelect={(id) => {
-                  setSelectedGarmentId(id);
-                }}
+                onSelect={(id) => setSelectedGarmentId(id)}
+                onView={handleViewGarment}
               />
             ))}
           </div>
         </div>
 
-        {/* ── Right: Try-On Studio 30% ── */}
+        {/* ── Right: Try-On Studio 20% ── */}
         <div
           style={{
-            width: "30%",
+            width: "20%",
             display: "flex",
             flexDirection: "column",
             background: "var(--bg-card)",
