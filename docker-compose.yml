@@ -5,6 +5,7 @@ services:
     restart: always
     ports:
       - "3000:3000"
+    env_file: .env
     environment:
       - NODE_ENV=production
       - VM1_API_URL=http://135.235.152.139:8000
