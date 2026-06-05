@@ -13,7 +13,6 @@ interface Garment {
 
 type Phase = "idle" | "processing" | "result";
 
-// Stylist message types
 interface SuggestionCard {
   garment_id: string;
   reason: string;
@@ -26,7 +25,6 @@ interface StylistMessage {
   streaming?: boolean;
 }
 
-// Session context passed to the stylist
 interface SessionContext {
   selected_garment: Garment | null;
   viewed_garment_ids: string[];
@@ -177,7 +175,7 @@ function GarmentCard({
   );
 }
 
-// ── Inline Suggestion Card (inside stylist messages) ───────────────────
+// ── Inline Suggestion Card ─────────────────────────────────────────────
 function StylistSuggestionCard({
   garment,
   reason,
@@ -314,12 +312,18 @@ function StylistPanel({
   selectedGarmentId,
   onSelectGarment,
   onViewGarment,
+  isOpen,
+  onClose,
+  isMobile,
 }: {
   garments: Garment[];
   sessionCtx: SessionContext;
   selectedGarmentId: string | null;
   onSelectGarment: (id: string) => void;
   onViewGarment: (id: string) => void;
+  isOpen: boolean;
+  onClose: () => void;
+  isMobile: boolean;
 }) {
   const [messages, setMessages] = useState<StylistMessage[]>([
     {
@@ -334,12 +338,10 @@ function StylistPanel({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Auto-scroll to bottom
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // Auto-resize textarea
   const resizeTextarea = () => {
     const el = textareaRef.current;
     if (!el) return;
@@ -354,7 +356,6 @@ function StylistPanel({
     setInput("");
     if (textareaRef.current) textareaRef.current.style.height = "auto";
 
-    // Build conversation history for API (exclude streaming placeholder)
     const history = messages
       .filter((m) => !m.streaming)
       .map((m) => ({ role: m.role, content: m.content }));
@@ -400,13 +401,10 @@ function StylistPanel({
         }),
       });
 
-      if (!res.ok) {
-        throw new Error(`API error ${res.status}`);
-      }
+      if (!res.ok) throw new Error(`API error ${res.status}`);
 
       const contentType = res.headers.get("content-type") || "";
 
-      // ── SSE streaming path ──
       if (contentType.includes("text/event-stream")) {
         const reader = res.body!.getReader();
         const decoder = new TextDecoder();
@@ -418,10 +416,8 @@ function StylistPanel({
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
-
           const lines = buffer.split("\n");
           buffer = lines.pop() ?? "";
-
           for (const line of lines) {
             if (!line.startsWith("data: ")) continue;
             const data = line.slice(6).trim();
@@ -440,12 +436,8 @@ function StylistPanel({
                   return next;
                 });
               }
-              if (parsed.suggestions) {
-                finalSuggestions = parsed.suggestions;
-              }
-            } catch {
-              // ignore malformed SSE lines
-            }
+              if (parsed.suggestions) finalSuggestions = parsed.suggestions;
+            } catch { /* ignore malformed SSE */ }
           }
         }
 
@@ -460,7 +452,6 @@ function StylistPanel({
           return next;
         });
       } else {
-        // ── JSON fallback path ──
         const data = await res.json();
         setMessages((prev) => {
           const next = [...prev];
@@ -500,20 +491,30 @@ function StylistPanel({
     }
   };
 
-  // Garment lookup map
   const garmentMap = new Map(garments.map((g) => [g.id, g]));
 
-  return (
-    <div
-      style={{
+  // On mobile: full-screen overlay drawer. On desktop: fixed left column.
+  const panelStyle: React.CSSProperties = isMobile
+    ? {
+        position: "fixed",
+        inset: 0,
+        zIndex: 200,
+        display: isOpen ? "flex" : "none",
+        flexDirection: "column",
+        background: "var(--bg)",
+        width: "100%",
+      }
+    : {
         width: "20%",
         display: "flex",
         flexDirection: "column",
         borderRight: "1px solid var(--border)",
         background: "var(--bg)",
         position: "relative",
-      }}
-    >
+      };
+
+  return (
+    <div style={panelStyle}>
       {/* Header */}
       <div
         style={{
@@ -527,33 +528,56 @@ function StylistPanel({
           style={{
             display: "flex",
             alignItems: "center",
-            gap: 7,
+            justifyContent: "space-between",
             marginBottom: 3,
           }}
         >
-          <div
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: "50%",
-              background: isStreaming ? "var(--gold)" : "#22c55e",
-              boxShadow: isStreaming
-                ? "0 0 0 2px rgba(184,147,90,0.25)"
-                : "0 0 0 2px rgba(34,197,94,0.2)",
-              transition: "all 0.3s",
-            }}
-          />
-          <span
-            style={{
-              fontFamily: "var(--font-cormorant), serif",
-              fontSize: "1rem",
-              fontWeight: 600,
-              color: "var(--text-head)",
-              letterSpacing: "0.01em",
-            }}
-          >
-            AI Stylist
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+            <div
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background: isStreaming ? "var(--gold)" : "#22c55e",
+                boxShadow: isStreaming
+                  ? "0 0 0 2px rgba(184,147,90,0.25)"
+                  : "0 0 0 2px rgba(34,197,94,0.2)",
+                transition: "all 0.3s",
+              }}
+            />
+            <span
+              style={{
+                fontFamily: "var(--font-cormorant), serif",
+                fontSize: "1rem",
+                fontWeight: 600,
+                color: "var(--text-head)",
+                letterSpacing: "0.01em",
+              }}
+            >
+              AI Stylist
+            </span>
+          </div>
+          {/* Close button (mobile only) */}
+          {isMobile && (
+            <button
+              onClick={onClose}
+              style={{
+                background: "none",
+                border: "none",
+                cursor: "pointer",
+                padding: 4,
+                color: "var(--text-muted)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          )}
         </div>
         <p
           style={{
@@ -565,16 +589,8 @@ function StylistPanel({
           Powered by Gemma 3 · Context-aware
         </p>
 
-        {/* Live context pills */}
         {(sessionCtx.selected_garment || sessionCtx.last_feedback.is_positive !== null) && (
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 4,
-              marginTop: 8,
-            }}
-          >
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 8 }}>
             {sessionCtx.selected_garment && (
               <span
                 style={{
@@ -606,9 +622,7 @@ function StylistPanel({
                   background: sessionCtx.last_feedback.is_positive
                     ? "rgba(34,197,94,0.1)"
                     : "rgba(239,68,68,0.1)",
-                  color: sessionCtx.last_feedback.is_positive
-                    ? "#16a34a"
-                    : "#dc2626",
+                  color: sessionCtx.last_feedback.is_positive ? "#16a34a" : "#dc2626",
                   padding: "2px 6px",
                   borderRadius: 20,
                 }}
@@ -636,7 +650,6 @@ function StylistPanel({
         {messages.map((msg, idx) => (
           <div key={idx}>
             {msg.role === "user" ? (
-              /* User bubble */
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
                 <div
                   style={{
@@ -654,9 +667,7 @@ function StylistPanel({
                 </div>
               </div>
             ) : (
-              /* Assistant bubble */
               <div style={{ display: "flex", gap: 7, alignItems: "flex-start" }}>
-                {/* Avatar */}
                 <div
                   style={{
                     width: 22,
@@ -671,20 +682,12 @@ function StylistPanel({
                     marginTop: 1,
                   }}
                 >
-                  <svg
-                    width="10"
-                    height="10"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="var(--gold)"
-                    strokeWidth="2"
-                  >
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--gold)" strokeWidth="2">
                     <path d="M12 2L2 7l10 5 10-5-10-5z" />
                     <path d="M2 17l10 5 10-5" />
                     <path d="M2 12l10 5 10-5" />
                   </svg>
                 </div>
-
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div
                     style={{
@@ -709,35 +712,30 @@ function StylistPanel({
                       />
                     )}
                   </div>
-
-                  {/* Inline suggestion cards */}
-                  {!msg.streaming &&
-                    msg.suggestions &&
-                    msg.suggestions.length > 0 && (
-                      <div style={{ marginTop: 2 }}>
-                        {msg.suggestions.map((s) => {
-                          const g = garmentMap.get(s.garment_id);
-                          if (!g) return null;
-                          return (
-                            <StylistSuggestionCard
-                              key={s.garment_id}
-                              garment={g}
-                              reason={s.reason}
-                              isSelected={selectedGarmentId === s.garment_id}
-                              onSelect={onSelectGarment}
-                              onView={onViewGarment}
-                            />
-                          );
-                        })}
-                      </div>
-                    )}
+                  {!msg.streaming && msg.suggestions && msg.suggestions.length > 0 && (
+                    <div style={{ marginTop: 2 }}>
+                      {msg.suggestions.map((s) => {
+                        const g = garmentMap.get(s.garment_id);
+                        if (!g) return null;
+                        return (
+                          <StylistSuggestionCard
+                            key={s.garment_id}
+                            garment={g}
+                            reason={s.reason}
+                            isSelected={selectedGarmentId === s.garment_id}
+                            onSelect={onSelectGarment}
+                            onView={onViewGarment}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
           </div>
         ))}
 
-        {/* Streaming typing indicator (before first token arrives) */}
         {isStreaming && messages[messages.length - 1]?.content === "" && (
           <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
             <div
@@ -753,14 +751,7 @@ function StylistPanel({
                 flexShrink: 0,
               }}
             >
-              <svg
-                width="10"
-                height="10"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="var(--gold)"
-                strokeWidth="2"
-              >
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--gold)" strokeWidth="2">
                 <path d="M12 2L2 7l10 5 10-5-10-5z" />
                 <path d="M2 17l10 5 10-5" />
                 <path d="M2 12l10 5 10-5" />
@@ -811,8 +802,7 @@ function StylistPanel({
             (e.currentTarget as HTMLDivElement).style.borderColor = "var(--gold)";
           }}
           onBlurCapture={(e) => {
-            (e.currentTarget as HTMLDivElement).style.borderColor =
-              "var(--border)";
+            (e.currentTarget as HTMLDivElement).style.borderColor = "var(--border)";
           }}
         >
           <textarea
@@ -847,8 +837,7 @@ function StylistPanel({
               width: 26,
               height: 26,
               borderRadius: 4,
-              background:
-                input.trim() && !isStreaming ? "var(--text-head)" : "var(--border)",
+              background: input.trim() && !isStreaming ? "var(--text-head)" : "var(--border)",
               border: "none",
               cursor: input.trim() && !isStreaming ? "pointer" : "not-allowed",
               display: "flex",
@@ -889,6 +878,448 @@ function StylistPanel({
   );
 }
 
+// ── Try-On Studio Panel ────────────────────────────────────────────────
+function TryOnStudio({
+  garments,
+  selectedGarmentId,
+  uploadedFile,
+  previewUrl,
+  dragOver,
+  phase,
+  resultUrl,
+  feedbackStage,
+  issueType,
+  customComment,
+  canStart,
+  fileInputRef,
+  onFileSelect,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onStartTryOn,
+  onCancelTryOn,
+  onSendFeedbackGood,
+  onNegativeFeedback,
+  onSubmitNegative,
+  onBackFeedback,
+  onIssueTypeChange,
+  onCustomCommentChange,
+  isOpen,
+  onClose,
+  isMobile,
+}: {
+  garments: Garment[];
+  selectedGarmentId: string | null;
+  uploadedFile: File | null;
+  previewUrl: string | null;
+  dragOver: boolean;
+  phase: Phase;
+  resultUrl: string | null;
+  feedbackStage: "buttons" | "negative" | "thanks";
+  issueType: string;
+  customComment: string;
+  canStart: boolean;
+  fileInputRef: React.RefObject<HTMLInputElement | null>;
+  onFileSelect: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onDragOver: (e: React.DragEvent) => void;
+  onDragLeave: () => void;
+  onDrop: (e: React.DragEvent) => void;
+  onStartTryOn: () => void;
+  onCancelTryOn: () => void;
+  onSendFeedbackGood: () => void;
+  onNegativeFeedback: () => void;
+  onSubmitNegative: () => void;
+  onBackFeedback: () => void;
+  onIssueTypeChange: (v: string) => void;
+  onCustomCommentChange: (v: string) => void;
+  isOpen: boolean;
+  onClose: () => void;
+  isMobile: boolean;
+}) {
+  const panelStyle: React.CSSProperties = isMobile
+    ? {
+        position: "fixed",
+        inset: 0,
+        zIndex: 200,
+        display: isOpen ? "flex" : "none",
+        flexDirection: "column",
+        background: "var(--bg-card)",
+        width: "100%",
+        overflowY: "auto",
+      }
+    : {
+        width: "20%",
+        display: "flex",
+        flexDirection: "column",
+        background: "var(--bg-card)",
+      };
+
+  return (
+    <div style={panelStyle}>
+      {/* Controls */}
+      <div
+        style={{
+          padding: "18px 20px",
+          borderBottom: "1px solid var(--border)",
+          background: "var(--cream)",
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+          <p
+            style={{
+              fontFamily: "var(--font-cormorant), serif",
+              fontSize: "1.05rem",
+              fontWeight: 600,
+              color: "var(--text-head)",
+            }}
+          >
+            Try-On Studio
+          </p>
+          {isMobile && (
+            <button
+              onClick={onClose}
+              style={{
+                background: "none",
+                border: "none",
+                cursor: "pointer",
+                padding: 4,
+                color: "var(--text-muted)",
+                display: "flex",
+                alignItems: "center",
+              }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          )}
+        </div>
+
+        <span
+          style={{
+            fontSize: 9,
+            fontWeight: 600,
+            letterSpacing: "0.12em",
+            textTransform: "uppercase",
+            color: "var(--text-muted)",
+            display: "block",
+            marginBottom: 7,
+          }}
+        >
+          Your Photo
+        </span>
+
+        {/* Upload zone */}
+        <div
+          onClick={() => fileInputRef.current?.click()}
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+          style={{
+            border: dragOver ? "2px dashed var(--gold)" : "2px dashed var(--border)",
+            borderRadius: 2,
+            background: dragOver ? "#b8935a08" : "var(--bg)",
+            cursor: "pointer",
+            transition: "all 0.2s",
+            overflow: "hidden",
+            position: "relative",
+            minHeight: previewUrl ? 130 : 100,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {!previewUrl ? (
+            <div style={{ textAlign: "center", padding: 18 }}>
+              <div style={{ color: "var(--text-muted)", marginBottom: 6 }}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+              </div>
+              <p style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5 }}>
+                Drag & drop or click to upload
+              </p>
+              <p style={{ fontSize: 10, color: "var(--text-muted)", opacity: 0.6, marginTop: 3 }}>
+                Front-facing · JPG, PNG, WEBP
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={previewUrl}
+                alt="Your photo"
+                style={{ width: "100%", maxHeight: 140, objectFit: "cover", display: "block" }}
+              />
+              <div
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  background: "rgba(28,25,23,0.4)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: 0,
+                  transition: "opacity 0.2s",
+                }}
+                onMouseEnter={(e) => ((e.currentTarget as HTMLDivElement).style.opacity = "1")}
+                onMouseLeave={(e) => ((e.currentTarget as HTMLDivElement).style.opacity = "0")}
+              >
+                <span style={{ fontSize: 10, letterSpacing: "0.12em", textTransform: "uppercase", color: "#fff", fontWeight: 500 }}>
+                  Change Photo
+                </span>
+              </div>
+            </>
+          )}
+        </div>
+        <input ref={fileInputRef} type="file" accept="image/*" style={{ display: "none" }} onChange={onFileSelect} />
+
+        <p
+          style={{
+            fontSize: 11,
+            color: selectedGarmentId ? "var(--gold)" : "var(--text-muted)",
+            marginTop: 9,
+            minHeight: 15,
+          }}
+        >
+          {selectedGarmentId
+            ? "✓ Garment selected — ready to try on"
+            : "← Select a garment from the catalog"}
+        </p>
+
+        <div style={{ display: "flex", gap: 8, marginTop: 11 }}>
+          {(phase === "processing" || phase === "result") && (
+            <button
+              onClick={onCancelTryOn}
+              style={{
+                padding: "9px 12px",
+                fontFamily: "var(--font-jost), sans-serif",
+                fontSize: 10,
+                fontWeight: 500,
+                letterSpacing: "0.1em",
+                textTransform: "uppercase",
+                border: "1px solid #fca5a5",
+                color: "#ef4444",
+                background: "transparent",
+                borderRadius: 2,
+                cursor: "pointer",
+                transition: "background 0.2s",
+              }}
+              onMouseEnter={(e) => ((e.currentTarget as HTMLButtonElement).style.background = "#fef2f2")}
+              onMouseLeave={(e) => ((e.currentTarget as HTMLButtonElement).style.background = "transparent")}
+            >
+              Clear
+            </button>
+          )}
+          <button
+            onClick={onStartTryOn}
+            disabled={!canStart}
+            style={{
+              flex: 1,
+              padding: "9px 0",
+              fontFamily: "var(--font-jost), sans-serif",
+              fontSize: 10,
+              fontWeight: 600,
+              letterSpacing: "0.12em",
+              textTransform: "uppercase",
+              background: "var(--text-head)",
+              color: "var(--bg)",
+              border: "none",
+              borderRadius: 2,
+              cursor: canStart ? "pointer" : "not-allowed",
+              opacity: canStart ? 1 : 0.3,
+              transition: "opacity 0.2s",
+            }}
+          >
+            Try It On
+          </button>
+        </div>
+      </div>
+
+      {/* Result display */}
+      <div
+        style={{
+          flex: 1,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: 20,
+          textAlign: "center",
+          overflowY: "auto",
+        }}
+      >
+        {phase === "idle" && (
+          <div>
+            <div
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: "50%",
+                background: "var(--cream)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                margin: "0 auto 12px",
+              }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="1.5">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M12 8v4l3 3" />
+              </svg>
+            </div>
+            <p style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.6, maxWidth: 170 }}>
+              Upload your photo and select a garment to see the AI result
+            </p>
+          </div>
+        )}
+
+        {phase === "processing" && (
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
+            <div
+              className="spinner"
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: "50%",
+                border: "2px solid var(--border)",
+                borderTopColor: "var(--gold)",
+              }}
+            />
+            <p style={{ fontSize: 12, color: "var(--text-muted)" }}>Processing try-on…</p>
+            <p style={{ fontSize: 10, color: "var(--text-muted)", opacity: 0.6 }}>Usually takes ~3 minutes</p>
+          </div>
+        )}
+
+        {phase === "result" && resultUrl && (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={resultUrl}
+              alt="VTON Result"
+              className="fade-in"
+              style={{ width: "100%", borderRadius: 2, objectFit: "contain", maxHeight: "58vh" }}
+            />
+            <div style={{ marginTop: 14, width: "100%" }}>
+              <p style={{ fontSize: 11, color: "var(--text-muted)", textAlign: "center", marginBottom: 9 }}>
+                How does the result look?
+              </p>
+
+              {feedbackStage === "buttons" && (
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button
+                    onClick={onSendFeedbackGood}
+                    style={{
+                      flex: 1, padding: 7,
+                      fontFamily: "var(--font-jost), sans-serif", fontSize: 12, fontWeight: 500,
+                      borderRadius: 2, cursor: "pointer",
+                      border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text-body)",
+                      transition: "all 0.2s",
+                    }}
+                    onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "#ecfdf5"; (e.currentTarget as HTMLButtonElement).style.borderColor = "#6ee7b7"; }}
+                    onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--bg)"; (e.currentTarget as HTMLButtonElement).style.borderColor = "var(--border)"; }}
+                  >
+                    👍 Good
+                  </button>
+                  <button
+                    onClick={onNegativeFeedback}
+                    style={{
+                      flex: 1, padding: 7,
+                      fontFamily: "var(--font-jost), sans-serif", fontSize: 12, fontWeight: 500,
+                      borderRadius: 2, cursor: "pointer",
+                      border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text-body)",
+                      transition: "all 0.2s",
+                    }}
+                    onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "#fef2f2"; (e.currentTarget as HTMLButtonElement).style.borderColor = "#fca5a5"; }}
+                    onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--bg)"; (e.currentTarget as HTMLButtonElement).style.borderColor = "var(--border)"; }}
+                  >
+                    👎 Bad
+                  </button>
+                </div>
+              )}
+
+              {feedbackStage === "negative" && (
+                <div style={{ textAlign: "left" }}>
+                  <span style={{ fontSize: 10, letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--text-muted)", marginBottom: 5, display: "block" }}>
+                    What went wrong?
+                  </span>
+                  <select
+                    value={issueType}
+                    onChange={(e) => onIssueTypeChange(e.target.value)}
+                    style={{
+                      width: "100%", padding: "7px 9px",
+                      fontFamily: "var(--font-jost), sans-serif", fontSize: 12,
+                      border: "1px solid var(--border)", borderRadius: 2,
+                      background: "var(--bg)", color: "var(--text-body)", marginBottom: 9, outline: "none",
+                    }}
+                  >
+                    <option value="blurry">Image is blurry or distorted</option>
+                    <option value="bad_pose">Body pose looks unnatural</option>
+                    <option value="garment_mismatch">Garment doesn&apos;t fit right</option>
+                    <option value="other">Other (Please specify)</option>
+                  </select>
+                  {issueType === "other" && (
+                    <textarea
+                      value={customComment}
+                      onChange={(e) => onCustomCommentChange(e.target.value)}
+                      placeholder="Tell us what went wrong..."
+                      rows={3}
+                      style={{
+                        width: "100%", padding: "7px 9px",
+                        fontFamily: "var(--font-jost), sans-serif", fontSize: 12,
+                        border: "1px solid var(--border)", borderRadius: 2,
+                        background: "var(--bg)", color: "var(--text-body)", marginBottom: 9, outline: "none", resize: "vertical",
+                      }}
+                    />
+                  )}
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      onClick={onBackFeedback}
+                      style={{
+                        flex: 1, padding: 8,
+                        fontFamily: "var(--font-jost), sans-serif", fontSize: 10, fontWeight: 500,
+                        letterSpacing: "0.1em", textTransform: "uppercase",
+                        border: "1px solid var(--border)", background: "transparent", color: "var(--text-muted)",
+                        borderRadius: 2, cursor: "pointer",
+                      }}
+                    >
+                      Back
+                    </button>
+                    <button
+                      onClick={onSubmitNegative}
+                      style={{
+                        flex: 2, padding: 8,
+                        fontFamily: "var(--font-jost), sans-serif", fontSize: 10, fontWeight: 600,
+                        letterSpacing: "0.1em", textTransform: "uppercase",
+                        background: "var(--text-head)", color: "#fff", border: "none",
+                        borderRadius: 2, cursor: "pointer", transition: "opacity 0.2s",
+                      }}
+                      onMouseEnter={(e) => ((e.currentTarget as HTMLButtonElement).style.opacity = "0.8")}
+                      onMouseLeave={(e) => ((e.currentTarget as HTMLButtonElement).style.opacity = "1")}
+                    >
+                      Submit
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {feedbackStage === "thanks" && (
+                <p style={{ fontSize: 12, color: "#059669", fontWeight: 500, textAlign: "center", marginTop: 10 }}>
+                  ✓ Thanks for your feedback
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ── Main Page ──────────────────────────────────────────────────────────
 export default function Home() {
   const [garments, setGarments] = useState<Garment[]>([]);
@@ -906,30 +1337,44 @@ export default function Home() {
   const [currentJobId, setCurrentJobId] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Feedback states
-  const [feedbackStage, setFeedbackStage] = useState<
-    "buttons" | "negative" | "thanks"
-  >("buttons");
+  const [feedbackStage, setFeedbackStage] = useState<"buttons" | "negative" | "thanks">("buttons");
   const [issueType, setIssueType] = useState("blurry");
   const [customComment, setCustomComment] = useState("");
-  const [lastFeedback, setLastFeedback] = useState<{
-    job_id: string | null;
-    is_positive: boolean | null;
-  }>({ job_id: null, is_positive: null });
+  const [lastFeedback, setLastFeedback] = useState<{ job_id: string | null; is_positive: boolean | null }>({
+    job_id: null,
+    is_positive: null,
+  });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // ── Session context for stylist ──
-  const selectedGarment =
-    garments.find((g) => g.id === selectedGarmentId) ?? null;
+  // ── Responsive state ──
+  const [isMobile, setIsMobile] = useState(false);
+  const [mobilePanelOpen, setMobilePanelOpen] = useState<"stylist" | "tryon" | null>(null);
 
+  useEffect(() => {
+    const check = () => setIsMobile(window.innerWidth < 768);
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, []);
+
+  // Prevent body scroll when a mobile panel is open
+  useEffect(() => {
+    if (isMobile && mobilePanelOpen) {
+      document.body.style.overflow = "hidden";
+    } else {
+      document.body.style.overflow = "";
+    }
+    return () => { document.body.style.overflow = ""; };
+  }, [isMobile, mobilePanelOpen]);
+
+  const selectedGarment = garments.find((g) => g.id === selectedGarmentId) ?? null;
   const sessionCtx: SessionContext = {
     selected_garment: selectedGarment,
     viewed_garment_ids: viewedGarmentIds,
     last_feedback: lastFeedback,
   };
 
-  // ── Track viewed garments ──
   const handleViewGarment = useCallback((id: string) => {
     setViewedGarmentIds((prev) => {
       if (prev.includes(id)) return prev;
@@ -937,7 +1382,6 @@ export default function Home() {
     });
   }, []);
 
-  // ── Fetch garments ──
   useEffect(() => {
     async function fetchGarments() {
       try {
@@ -957,7 +1401,6 @@ export default function Home() {
     fetchGarments();
   }, []);
 
-  // ── File helpers ──
   const applyFile = useCallback((file: File) => {
     setUploadedFile(file);
     setPreviewUrl(URL.createObjectURL(file));
@@ -974,23 +1417,17 @@ export default function Home() {
     if (file && file.type.startsWith("image/")) applyFile(file);
   };
 
-  // ── Try-On flow ──
   const canStart = !!uploadedFile && !!selectedGarmentId;
 
   const startTryOn = async () => {
     if (!uploadedFile || !selectedGarmentId) return;
     setPhase("processing");
     resetFeedback();
-
     const formData = new FormData();
     formData.append("file", uploadedFile);
     formData.append("garment_id", selectedGarmentId);
-
     try {
-      const res = await fetch("/api/tryon/submit", {
-        method: "POST",
-        body: formData,
-      });
+      const res = await fetch("/api/tryon/submit", { method: "POST", body: formData });
       const job = await res.json();
       setCurrentJobId(job.id);
       startPolling(job.id);
@@ -1028,14 +1465,10 @@ export default function Home() {
     setPhase("idle");
   };
 
-  // Cleanup polling on unmount
   useEffect(() => {
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
+    return () => { if (pollRef.current) clearInterval(pollRef.current); };
   }, []);
 
-  // ── Feedback ──
   const resetFeedback = () => {
     setFeedbackStage("buttons");
     setIssueType("blurry");
@@ -1051,8 +1484,7 @@ export default function Home() {
           job_id: currentJobId,
           is_positive: isPositive,
           issue_type: isPositive ? null : issueType,
-          custom_comment:
-            !isPositive && issueType === "other" ? customComment : null,
+          custom_comment: !isPositive && issueType === "other" ? customComment : null,
         }),
       });
       setFeedbackStage("thanks");
@@ -1062,10 +1494,8 @@ export default function Home() {
     }
   };
 
-  // ── Render ──
   return (
     <>
-      {/* Keyframe injection */}
       <style>{`
         @keyframes cursorBlink {
           0%, 100% { opacity: 1; }
@@ -1086,20 +1516,12 @@ export default function Home() {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "0 28px",
+          padding: "0 16px",
           zIndex: 10,
           flexShrink: 0,
         }}
       >
-        <a
-          href="/"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 7,
-            textDecoration: "none",
-          }}
-        >
+        <a href="/" style={{ display: "flex", alignItems: "center", gap: 7, textDecoration: "none" }}>
           <span
             style={{
               fontFamily: "var(--font-cormorant), serif",
@@ -1124,69 +1546,102 @@ export default function Home() {
             AI
           </span>
         </a>
-        <nav style={{ display: "flex", gap: 4 }}>
-          {["Stylist", "Wardrobe"].map((label) => (
+
+        {/* Desktop nav */}
+        {!isMobile && (
+          <nav style={{ display: "flex", gap: 4 }}>
+            {["Stylist", "Wardrobe"].map((label) => (
+              <a
+                key={label}
+                href="#"
+                style={{
+                  fontSize: "0.8rem", fontWeight: 500, color: "var(--text-muted)",
+                  textDecoration: "none", padding: "5px 14px", borderRadius: 20, transition: "all 0.2s",
+                }}
+                onMouseEnter={(e) => {
+                  (e.currentTarget as HTMLAnchorElement).style.color = "var(--text-head)";
+                  (e.currentTarget as HTMLAnchorElement).style.background = "var(--cream)";
+                }}
+                onMouseLeave={(e) => {
+                  (e.currentTarget as HTMLAnchorElement).style.color = "var(--text-muted)";
+                  (e.currentTarget as HTMLAnchorElement).style.background = "transparent";
+                }}
+              >
+                {label}
+              </a>
+            ))}
             <a
-              key={label}
-              href="#"
+              href="/"
               style={{
-                fontSize: "0.8rem",
-                fontWeight: 500,
-                color: "var(--text-muted)",
-                textDecoration: "none",
-                padding: "5px 14px",
-                borderRadius: 20,
-                transition: "all 0.2s",
-              }}
-              onMouseEnter={(e) => {
-                (e.currentTarget as HTMLAnchorElement).style.color =
-                  "var(--text-head)";
-                (e.currentTarget as HTMLAnchorElement).style.background =
-                  "var(--cream)";
-              }}
-              onMouseLeave={(e) => {
-                (e.currentTarget as HTMLAnchorElement).style.color =
-                  "var(--text-muted)";
-                (e.currentTarget as HTMLAnchorElement).style.background =
-                  "transparent";
+                fontSize: "0.8rem", fontWeight: 500, color: "#fff",
+                textDecoration: "none", padding: "5px 14px", borderRadius: 20,
+                background: "var(--text-head)", display: "flex", alignItems: "center", gap: 5,
               }}
             >
-              {label}
+              Try On{" "}
+              <span style={{ fontSize: 8, fontWeight: 700, letterSpacing: "0.1em", background: "rgba(255,255,255,0.2)", padding: "1px 4px", borderRadius: 2 }}>
+                BETA
+              </span>
             </a>
-          ))}
-          <a
-            href="/"
-            style={{
-              fontSize: "0.8rem",
-              fontWeight: 500,
-              color: "#fff",
-              textDecoration: "none",
-              padding: "5px 14px",
-              borderRadius: 20,
-              background: "var(--text-head)",
-              display: "flex",
-              alignItems: "center",
-              gap: 5,
-            }}
-          >
-            Try On{" "}
-            <span
+          </nav>
+        )}
+
+        {/* Mobile nav — icon buttons */}
+        {isMobile && (
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            {/* Stylist button */}
+            <button
+              onClick={() => setMobilePanelOpen("stylist")}
               style={{
-                fontSize: 8,
-                fontWeight: 700,
-                letterSpacing: "0.1em",
-                background: "rgba(255,255,255,0.2)",
-                padding: "1px 4px",
-                borderRadius: 2,
+                display: "flex",
+                alignItems: "center",
+                gap: 5,
+                padding: "5px 10px",
+                borderRadius: 20,
+                border: "1px solid var(--border)",
+                background: "var(--cream)",
+                cursor: "pointer",
+                fontFamily: "var(--font-jost), sans-serif",
+                fontSize: "0.72rem",
+                fontWeight: 500,
+                color: "var(--text-head)",
               }}
             >
-              BETA
-            </span>
-          </a>
-        </nav>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--gold)" strokeWidth="2">
+                <path d="M12 2L2 7l10 5 10-5-10-5z" />
+                <path d="M2 17l10 5 10-5" />
+                <path d="M2 12l10 5 10-5" />
+              </svg>
+              Stylist
+            </button>
+            {/* Try-On button */}
+            <button
+              onClick={() => setMobilePanelOpen("tryon")}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 5,
+                padding: "5px 10px",
+                borderRadius: 20,
+                border: "none",
+                background: "var(--text-head)",
+                cursor: "pointer",
+                fontFamily: "var(--font-jost), sans-serif",
+                fontSize: "0.72rem",
+                fontWeight: 600,
+                color: "#fff",
+              }}
+            >
+              Try On
+              <span style={{ fontSize: 7, fontWeight: 700, letterSpacing: "0.1em", background: "rgba(255,255,255,0.2)", padding: "1px 4px", borderRadius: 2 }}>
+                BETA
+              </span>
+            </button>
+          </div>
+        )}
       </header>
 
-      {/* Main layout — 3 columns */}
+      {/* Main layout */}
       <div
         style={{
           display: "flex",
@@ -1194,22 +1649,25 @@ export default function Home() {
           overflow: "hidden",
         }}
       >
-        {/* ── Left: AI Stylist 20% ── */}
+        {/* ── Left: AI Stylist — desktop only inline ── */}
         <StylistPanel
           garments={garments}
           sessionCtx={sessionCtx}
           selectedGarmentId={selectedGarmentId}
           onSelectGarment={(id) => setSelectedGarmentId(id)}
           onViewGarment={handleViewGarment}
+          isOpen={mobilePanelOpen === "stylist"}
+          onClose={() => setMobilePanelOpen(null)}
+          isMobile={isMobile}
         />
 
-        {/* ── Middle: Catalog 60% ── */}
+        {/* ── Middle: Catalog ── */}
         <div
           style={{
             flex: 1,
-            padding: "18px 22px",
+            padding: isMobile ? "14px 12px" : "18px 22px",
             overflowY: "auto",
-            borderRight: "1px solid var(--border)",
+            borderRight: isMobile ? "none" : "1px solid var(--border)",
           }}
         >
           <div
@@ -1218,12 +1676,13 @@ export default function Home() {
               alignItems: "baseline",
               gap: 12,
               marginBottom: 16,
+              flexWrap: "wrap",
             }}
           >
             <h1
               style={{
                 fontFamily: "var(--font-cormorant), serif",
-                fontSize: "1.55rem",
+                fontSize: isMobile ? "1.3rem" : "1.55rem",
                 fontWeight: 400,
                 color: "var(--text-head)",
                 lineHeight: 1,
@@ -1240,58 +1699,36 @@ export default function Home() {
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(155px, 1fr))",
-              gap: 10,
+              gridTemplateColumns: isMobile
+                ? "repeat(2, 1fr)"
+                : "repeat(auto-fill, minmax(155px, 1fr))",
+              gap: isMobile ? 8 : 10,
             }}
           >
             {garmentLoading && (
               <div
                 style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  height: 200,
-                  gap: 12,
-                  gridColumn: "1 / -1",
+                  display: "flex", flexDirection: "column", alignItems: "center",
+                  justifyContent: "center", height: 200, gap: 12, gridColumn: "1 / -1",
                 }}
               >
                 <div
                   className="spinner"
                   style={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: "50%",
-                    border: "2px solid var(--border)",
-                    borderTopColor: "var(--gold)",
+                    width: 26, height: 26, borderRadius: "50%",
+                    border: "2px solid var(--border)", borderTopColor: "var(--gold)",
                   }}
                 />
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  Loading catalog…
-                </span>
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading catalog…</span>
               </div>
             )}
             {garmentError && (
-              <p
-                style={{
-                  gridColumn: "1 / -1",
-                  textAlign: "center",
-                  color: "#ef4444",
-                  fontSize: 13,
-                }}
-              >
+              <p style={{ gridColumn: "1 / -1", textAlign: "center", color: "#ef4444", fontSize: 13 }}>
                 Could not load catalog. Check API connection.
               </p>
             )}
             {!garmentLoading && !garmentError && garments.length === 0 && (
-              <p
-                style={{
-                  gridColumn: "1 / -1",
-                  textAlign: "center",
-                  color: "var(--text-muted)",
-                  fontSize: 13,
-                }}
-              >
+              <p style={{ gridColumn: "1 / -1", textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>
                 No garments found.
               </p>
             )}
@@ -1300,552 +1737,47 @@ export default function Home() {
                 key={item.id}
                 item={item}
                 isSelected={selectedGarmentId === item.id}
-                onSelect={(id) => setSelectedGarmentId(id)}
+                onSelect={(id) => {
+                  setSelectedGarmentId(id);
+                  // On mobile, auto-open Try-On studio after selecting
+                  if (isMobile) setMobilePanelOpen("tryon");
+                }}
                 onView={handleViewGarment}
               />
             ))}
           </div>
         </div>
 
-        {/* ── Right: Try-On Studio 20% ── */}
-        <div
-          style={{
-            width: "20%",
-            display: "flex",
-            flexDirection: "column",
-            background: "var(--bg-card)",
-          }}
-        >
-          {/* Controls */}
-          <div
-            style={{
-              padding: "18px 20px",
-              borderBottom: "1px solid var(--border)",
-              background: "var(--cream)",
-              flexShrink: 0,
-            }}
-          >
-            <p
-              style={{
-                fontFamily: "var(--font-cormorant), serif",
-                fontSize: "1.05rem",
-                fontWeight: 600,
-                color: "var(--text-head)",
-                marginBottom: 14,
-              }}
-            >
-              Try-On Studio
-            </p>
-
-            <span
-              style={{
-                fontSize: 9,
-                fontWeight: 600,
-                letterSpacing: "0.12em",
-                textTransform: "uppercase",
-                color: "var(--text-muted)",
-                display: "block",
-                marginBottom: 7,
-              }}
-            >
-              Your Photo
-            </span>
-
-            {/* Upload zone */}
-            <div
-              onClick={() => fileInputRef.current?.click()}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOver(true);
-              }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={handleDrop}
-              style={{
-                border: dragOver
-                  ? "2px dashed var(--gold)"
-                  : "2px dashed var(--border)",
-                borderRadius: 2,
-                background: dragOver ? "#b8935a08" : "var(--bg)",
-                cursor: "pointer",
-                transition: "all 0.2s",
-                overflow: "hidden",
-                position: "relative",
-                minHeight: previewUrl ? 130 : 100,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              {!previewUrl ? (
-                <div style={{ textAlign: "center", padding: 18 }}>
-                  <div style={{ color: "var(--text-muted)", marginBottom: 6 }}>
-                    <svg
-                      width="22"
-                      height="22"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                    >
-                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                      <polyline points="17 8 12 3 7 8" />
-                      <line x1="12" y1="3" x2="12" y2="15" />
-                    </svg>
-                  </div>
-                  <p
-                    style={{
-                      fontSize: 11,
-                      color: "var(--text-muted)",
-                      lineHeight: 1.5,
-                    }}
-                  >
-                    Drag & drop or click to upload
-                  </p>
-                  <p
-                    style={{
-                      fontSize: 10,
-                      color: "var(--text-muted)",
-                      opacity: 0.6,
-                      marginTop: 3,
-                    }}
-                  >
-                    Front-facing · JPG, PNG, WEBP
-                  </p>
-                </div>
-              ) : (
-                <>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={previewUrl}
-                    alt="Your photo"
-                    style={{
-                      width: "100%",
-                      maxHeight: 140,
-                      objectFit: "cover",
-                      display: "block",
-                    }}
-                  />
-                  <div
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      background: "rgba(28,25,23,0.4)",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      opacity: 0,
-                      transition: "opacity 0.2s",
-                    }}
-                    onMouseEnter={(e) =>
-                      ((e.currentTarget as HTMLDivElement).style.opacity = "1")
-                    }
-                    onMouseLeave={(e) =>
-                      ((e.currentTarget as HTMLDivElement).style.opacity = "0")
-                    }
-                  >
-                    <span
-                      style={{
-                        fontSize: 10,
-                        letterSpacing: "0.12em",
-                        textTransform: "uppercase",
-                        color: "#fff",
-                        fontWeight: 500,
-                      }}
-                    >
-                      Change Photo
-                    </span>
-                  </div>
-                </>
-              )}
-            </div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              style={{ display: "none" }}
-              onChange={handleFileSelect}
-            />
-
-            <p
-              style={{
-                fontSize: 11,
-                color: selectedGarmentId ? "var(--gold)" : "var(--text-muted)",
-                marginTop: 9,
-                minHeight: 15,
-              }}
-            >
-              {selectedGarmentId
-                ? "✓ Garment selected — ready to try on"
-                : "← Select a garment from the catalog"}
-            </p>
-
-            <div style={{ display: "flex", gap: 8, marginTop: 11 }}>
-              {(phase === "processing" || phase === "result") && (
-                <button
-                  onClick={cancelTryOn}
-                  style={{
-                    padding: "9px 12px",
-                    fontFamily: "var(--font-jost), sans-serif",
-                    fontSize: 10,
-                    fontWeight: 500,
-                    letterSpacing: "0.1em",
-                    textTransform: "uppercase",
-                    border: "1px solid #fca5a5",
-                    color: "#ef4444",
-                    background: "transparent",
-                    borderRadius: 2,
-                    cursor: "pointer",
-                    transition: "background 0.2s",
-                  }}
-                  onMouseEnter={(e) =>
-                    ((e.currentTarget as HTMLButtonElement).style.background =
-                      "#fef2f2")
-                  }
-                  onMouseLeave={(e) =>
-                    ((e.currentTarget as HTMLButtonElement).style.background =
-                      "transparent")
-                  }
-                >
-                  Clear
-                </button>
-              )}
-              <button
-                onClick={startTryOn}
-                disabled={!canStart}
-                style={{
-                  flex: 1,
-                  padding: "9px 0",
-                  fontFamily: "var(--font-jost), sans-serif",
-                  fontSize: 10,
-                  fontWeight: 600,
-                  letterSpacing: "0.12em",
-                  textTransform: "uppercase",
-                  background: "var(--text-head)",
-                  color: "var(--bg)",
-                  border: "none",
-                  borderRadius: 2,
-                  cursor: canStart ? "pointer" : "not-allowed",
-                  opacity: canStart ? 1 : 0.3,
-                  transition: "opacity 0.2s",
-                }}
-              >
-                Try It On
-              </button>
-            </div>
-          </div>
-
-          {/* Result display */}
-          <div
-            style={{
-              flex: 1,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              padding: 20,
-              textAlign: "center",
-              overflowY: "auto",
-            }}
-          >
-            {/* Idle */}
-            {phase === "idle" && (
-              <div>
-                <div
-                  style={{
-                    width: 48,
-                    height: 48,
-                    borderRadius: "50%",
-                    background: "var(--cream)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    margin: "0 auto 12px",
-                  }}
-                >
-                  <svg
-                    width="20"
-                    height="20"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="var(--text-muted)"
-                    strokeWidth="1.5"
-                  >
-                    <circle cx="12" cy="12" r="10" />
-                    <path d="M12 8v4l3 3" />
-                  </svg>
-                </div>
-                <p
-                  style={{
-                    fontSize: 12,
-                    color: "var(--text-muted)",
-                    lineHeight: 1.6,
-                    maxWidth: 170,
-                  }}
-                >
-                  Upload your photo and select a garment to see the AI result
-                </p>
-              </div>
-            )}
-
-            {/* Processing */}
-            {phase === "processing" && (
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  gap: 12,
-                }}
-              >
-                <div
-                  className="spinner"
-                  style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: "50%",
-                    border: "2px solid var(--border)",
-                    borderTopColor: "var(--gold)",
-                  }}
-                />
-                <p style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  Processing try-on…
-                </p>
-                <p
-                  style={{
-                    fontSize: 10,
-                    color: "var(--text-muted)",
-                    opacity: 0.6,
-                  }}
-                >
-                  Usually takes ~3 minutes
-                </p>
-              </div>
-            )}
-
-            {/* Result */}
-            {phase === "result" && resultUrl && (
-              <>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={resultUrl}
-                  alt="VTON Result"
-                  className="fade-in"
-                  style={{
-                    width: "100%",
-                    borderRadius: 2,
-                    objectFit: "contain",
-                    maxHeight: "58vh",
-                  }}
-                />
-
-                {/* Feedback */}
-                <div style={{ marginTop: 14, width: "100%" }}>
-                  <p
-                    style={{
-                      fontSize: 11,
-                      color: "var(--text-muted)",
-                      textAlign: "center",
-                      marginBottom: 9,
-                    }}
-                  >
-                    How does the result look?
-                  </p>
-
-                  {feedbackStage === "buttons" && (
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <button
-                        onClick={() => sendFeedback(true)}
-                        style={{
-                          flex: 1,
-                          padding: 7,
-                          fontFamily: "var(--font-jost), sans-serif",
-                          fontSize: 12,
-                          fontWeight: 500,
-                          borderRadius: 2,
-                          cursor: "pointer",
-                          border: "1px solid var(--border)",
-                          background: "var(--bg)",
-                          color: "var(--text-body)",
-                          transition: "all 0.2s",
-                        }}
-                        onMouseEnter={(e) => {
-                          (e.currentTarget as HTMLButtonElement).style.background =
-                            "#ecfdf5";
-                          (e.currentTarget as HTMLButtonElement).style.borderColor =
-                            "#6ee7b7";
-                        }}
-                        onMouseLeave={(e) => {
-                          (e.currentTarget as HTMLButtonElement).style.background =
-                            "var(--bg)";
-                          (e.currentTarget as HTMLButtonElement).style.borderColor =
-                            "var(--border)";
-                        }}
-                      >
-                        👍 Good
-                      </button>
-                      <button
-                        onClick={() => setFeedbackStage("negative")}
-                        style={{
-                          flex: 1,
-                          padding: 7,
-                          fontFamily: "var(--font-jost), sans-serif",
-                          fontSize: 12,
-                          fontWeight: 500,
-                          borderRadius: 2,
-                          cursor: "pointer",
-                          border: "1px solid var(--border)",
-                          background: "var(--bg)",
-                          color: "var(--text-body)",
-                          transition: "all 0.2s",
-                        }}
-                        onMouseEnter={(e) => {
-                          (e.currentTarget as HTMLButtonElement).style.background =
-                            "#fef2f2";
-                          (e.currentTarget as HTMLButtonElement).style.borderColor =
-                            "#fca5a5";
-                        }}
-                        onMouseLeave={(e) => {
-                          (e.currentTarget as HTMLButtonElement).style.background =
-                            "var(--bg)";
-                          (e.currentTarget as HTMLButtonElement).style.borderColor =
-                            "var(--border)";
-                        }}
-                      >
-                        👎 Bad
-                      </button>
-                    </div>
-                  )}
-
-                  {feedbackStage === "negative" && (
-                    <div style={{ textAlign: "left" }}>
-                      <span
-                        style={{
-                          fontSize: 10,
-                          letterSpacing: "0.1em",
-                          textTransform: "uppercase",
-                          color: "var(--text-muted)",
-                          marginBottom: 5,
-                          display: "block",
-                        }}
-                      >
-                        What went wrong?
-                      </span>
-                      <select
-                        value={issueType}
-                        onChange={(e) => setIssueType(e.target.value)}
-                        style={{
-                          width: "100%",
-                          padding: "7px 9px",
-                          fontFamily: "var(--font-jost), sans-serif",
-                          fontSize: 12,
-                          border: "1px solid var(--border)",
-                          borderRadius: 2,
-                          background: "var(--bg)",
-                          color: "var(--text-body)",
-                          marginBottom: 9,
-                          outline: "none",
-                        }}
-                      >
-                        <option value="blurry">Image is blurry or distorted</option>
-                        <option value="bad_pose">Body pose looks unnatural</option>
-                        <option value="garment_mismatch">
-                          Garment doesn&apos;t fit right
-                        </option>
-                        <option value="other">Other (Please specify)</option>
-                      </select>
-
-                      {issueType === "other" && (
-                        <textarea
-                          value={customComment}
-                          onChange={(e) => setCustomComment(e.target.value)}
-                          placeholder="Tell us what went wrong..."
-                          rows={3}
-                          style={{
-                            width: "100%",
-                            padding: "7px 9px",
-                            fontFamily: "var(--font-jost), sans-serif",
-                            fontSize: 12,
-                            border: "1px solid var(--border)",
-                            borderRadius: 2,
-                            background: "var(--bg)",
-                            color: "var(--text-body)",
-                            marginBottom: 9,
-                            outline: "none",
-                            resize: "vertical",
-                          }}
-                        />
-                      )}
-
-                      <div style={{ display: "flex", gap: 8 }}>
-                        <button
-                          onClick={() => setFeedbackStage("buttons")}
-                          style={{
-                            flex: 1,
-                            padding: 8,
-                            fontFamily: "var(--font-jost), sans-serif",
-                            fontSize: 10,
-                            fontWeight: 500,
-                            letterSpacing: "0.1em",
-                            textTransform: "uppercase",
-                            border: "1px solid var(--border)",
-                            background: "transparent",
-                            color: "var(--text-muted)",
-                            borderRadius: 2,
-                            cursor: "pointer",
-                          }}
-                        >
-                          Back
-                        </button>
-                        <button
-                          onClick={() => sendFeedback(false)}
-                          style={{
-                            flex: 2,
-                            padding: 8,
-                            fontFamily: "var(--font-jost), sans-serif",
-                            fontSize: 10,
-                            fontWeight: 600,
-                            letterSpacing: "0.1em",
-                            textTransform: "uppercase",
-                            background: "var(--text-head)",
-                            color: "#fff",
-                            border: "none",
-                            borderRadius: 2,
-                            cursor: "pointer",
-                            transition: "opacity 0.2s",
-                          }}
-                          onMouseEnter={(e) =>
-                            ((e.currentTarget as HTMLButtonElement).style.opacity =
-                              "0.8")
-                          }
-                          onMouseLeave={(e) =>
-                            ((e.currentTarget as HTMLButtonElement).style.opacity =
-                              "1")
-                          }
-                        >
-                          Submit
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {feedbackStage === "thanks" && (
-                    <p
-                      style={{
-                        fontSize: 12,
-                        color: "#059669",
-                        fontWeight: 500,
-                        textAlign: "center",
-                        marginTop: 10,
-                      }}
-                    >
-                      ✓ Thanks for your feedback
-                    </p>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
+        {/* ── Right: Try-On Studio — desktop only inline ── */}
+        <TryOnStudio
+          garments={garments}
+          selectedGarmentId={selectedGarmentId}
+          uploadedFile={uploadedFile}
+          previewUrl={previewUrl}
+          dragOver={dragOver}
+          phase={phase}
+          resultUrl={resultUrl}
+          feedbackStage={feedbackStage}
+          issueType={issueType}
+          customComment={customComment}
+          canStart={canStart}
+          fileInputRef={fileInputRef}
+          onFileSelect={handleFileSelect}
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={handleDrop}
+          onStartTryOn={startTryOn}
+          onCancelTryOn={cancelTryOn}
+          onSendFeedbackGood={() => sendFeedback(true)}
+          onNegativeFeedback={() => setFeedbackStage("negative")}
+          onSubmitNegative={() => sendFeedback(false)}
+          onBackFeedback={() => setFeedbackStage("buttons")}
+          onIssueTypeChange={setIssueType}
+          onCustomCommentChange={setCustomComment}
+          isOpen={mobilePanelOpen === "tryon"}
+          onClose={() => setMobilePanelOpen(null)}
+          isMobile={isMobile}
+        />
       </div>
     </>
   );
