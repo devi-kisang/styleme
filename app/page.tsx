@@ -312,6 +312,7 @@ function StylistPanel({
   selectedGarmentId,
   onSelectGarment,
   onViewGarment,
+  onSuggest,
   isOpen,
   onClose,
   isMobile,
@@ -321,6 +322,7 @@ function StylistPanel({
   selectedGarmentId: string | null;
   onSelectGarment: (id: string) => void;
   onViewGarment: (id: string) => void;
+  onSuggest: (ids: string[]) => void;
   isOpen: boolean;
   onClose: () => void;
   isMobile: boolean;
@@ -426,26 +428,39 @@ function StylistPanel({
               const parsed = JSON.parse(data);
               if (parsed.token) {
                 accumulated += parsed.token;
+                // Strip the suggestion block from the live streaming display
+                const liveText = accumulated
+                  .replace(/__SUGGESTIONS__[\s\S]*?__END_SUGGESTIONS__/g, "")
+                  .replace(/__SUGGESTIONS__[\s\S]*/g, "") // partial block mid-stream
+                  .trim();
                 setMessages((prev) => {
                   const next = [...prev];
                   next[next.length - 1] = {
                     role: "assistant",
-                    content: accumulated,
+                    content: liveText,
                     streaming: true,
                   };
                   return next;
                 });
               }
-              if (parsed.suggestions) finalSuggestions = parsed.suggestions;
+              if (parsed.suggestions) {
+                finalSuggestions = parsed.suggestions;
+                // Push suggested IDs up to the catalog immediately
+                onSuggest(parsed.suggestions.map((s: SuggestionCard) => s.garment_id));
+              }
             } catch { /* ignore malformed SSE */ }
           }
         }
+
+        const cleanedAccumulated = accumulated
+          .replace(/__SUGGESTIONS__[\s\S]*?__END_SUGGESTIONS__/g, "")
+          .trim();
 
         setMessages((prev) => {
           const next = [...prev];
           next[next.length - 1] = {
             role: "assistant",
-            content: accumulated,
+            content: cleanedAccumulated,
             suggestions: finalSuggestions,
             streaming: false,
           };
@@ -1350,6 +1365,7 @@ export default function Home() {
   // ── Responsive state ──
   const [isMobile, setIsMobile] = useState(false);
   const [mobilePanelOpen, setMobilePanelOpen] = useState<"stylist" | "tryon" | null>(null);
+  const [aiSuggestedIds, setAiSuggestedIds] = useState<string[]>([]);
 
   useEffect(() => {
     const check = () => setIsMobile(window.innerWidth < 768);
@@ -1656,6 +1672,7 @@ export default function Home() {
           selectedGarmentId={selectedGarmentId}
           onSelectGarment={(id) => setSelectedGarmentId(id)}
           onViewGarment={handleViewGarment}
+          onSuggest={(ids) => setAiSuggestedIds(ids)}
           isOpen={mobilePanelOpen === "stylist"}
           onClose={() => setMobilePanelOpen(null)}
           isMobile={isMobile}
@@ -1695,57 +1712,109 @@ export default function Home() {
             </span>
           </div>
 
-          {/* Grid */}
-          <div
-            style={{
+          {/* ── Derived arrays for split catalog ── */}
+          {(() => {
+            const suggestedSet = new Set(aiSuggestedIds);
+            const suggestedGarments = aiSuggestedIds
+              .map((id) => garments.find((g) => g.id === id))
+              .filter(Boolean) as Garment[];
+            const remainingGarments = garments.filter((g) => !suggestedSet.has(g.id));
+
+            const gridStyle: React.CSSProperties = {
               display: "grid",
               gridTemplateColumns: isMobile
                 ? "repeat(2, 1fr)"
                 : "repeat(auto-fill, minmax(155px, 1fr))",
               gap: isMobile ? 8 : 10,
-            }}
-          >
-            {garmentLoading && (
-              <div
-                style={{
-                  display: "flex", flexDirection: "column", alignItems: "center",
-                  justifyContent: "center", height: 200, gap: 12, gridColumn: "1 / -1",
-                }}
-              >
-                <div
-                  className="spinner"
-                  style={{
-                    width: 26, height: 26, borderRadius: "50%",
-                    border: "2px solid var(--border)", borderTopColor: "var(--gold)",
-                  }}
-                />
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading catalog…</span>
-              </div>
-            )}
-            {garmentError && (
-              <p style={{ gridColumn: "1 / -1", textAlign: "center", color: "#ef4444", fontSize: 13 }}>
-                Could not load catalog. Check API connection.
-              </p>
-            )}
-            {!garmentLoading && !garmentError && garments.length === 0 && (
-              <p style={{ gridColumn: "1 / -1", textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>
-                No garments found.
-              </p>
-            )}
-            {garments.map((item) => (
+            };
+
+            const renderCard = (item: Garment) => (
               <GarmentCard
                 key={item.id}
                 item={item}
                 isSelected={selectedGarmentId === item.id}
                 onSelect={(id) => {
                   setSelectedGarmentId(id);
-                  // On mobile, auto-open Try-On studio after selecting
                   if (isMobile) setMobilePanelOpen("tryon");
                 }}
                 onView={handleViewGarment}
               />
-            ))}
-          </div>
+            );
+
+            return (
+              <>
+                {/* Loading / error states */}
+                {garmentLoading && (
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: 200, gap: 12 }}>
+                    <div className="spinner" style={{ width: 26, height: 26, borderRadius: "50%", border: "2px solid var(--border)", borderTopColor: "var(--gold)" }} />
+                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading catalog…</span>
+                  </div>
+                )}
+                {garmentError && (
+                  <p style={{ textAlign: "center", color: "#ef4444", fontSize: 13 }}>
+                    Could not load catalog. Check API connection.
+                  </p>
+                )}
+                {!garmentLoading && !garmentError && garments.length === 0 && (
+                  <p style={{ textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>
+                    No garments found.
+                  </p>
+                )}
+
+                {/* ── Stylist Picks section ── */}
+                {suggestedGarments.length > 0 && (
+                  <div style={{ marginBottom: 24 }}>
+                    <div style={{
+                      display: "flex", alignItems: "center", gap: 8,
+                      marginBottom: 12, paddingBottom: 8,
+                      borderBottom: "1px solid var(--border)",
+                    }}>
+                      <span style={{ fontSize: "0.65rem", letterSpacing: "0.14em", textTransform: "uppercase", fontWeight: 600, color: "var(--gold)" }}>
+                        ✦ Stylist Picks
+                      </span>
+                      <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>
+                        recommended for you
+                      </span>
+                      <button
+                        onClick={() => setAiSuggestedIds([])}
+                        style={{
+                          marginLeft: "auto", background: "none", border: "none",
+                          cursor: "pointer", fontSize: 11, color: "var(--text-muted)",
+                          padding: "2px 6px", borderRadius: 2,
+                        }}
+                        title="Clear stylist picks"
+                      >
+                        ✕ clear
+                      </button>
+                    </div>
+                    <div style={gridStyle}>
+                      {suggestedGarments.map(renderCard)}
+                    </div>
+                  </div>
+                )}
+
+                {/* ── Full catalog section ── */}
+                {!garmentLoading && (
+                  <div>
+                    {suggestedGarments.length > 0 && (
+                      <div style={{
+                        display: "flex", alignItems: "center", gap: 8,
+                        marginBottom: 12, paddingBottom: 8,
+                        borderBottom: "1px solid var(--border)",
+                      }}>
+                        <span style={{ fontSize: "0.65rem", letterSpacing: "0.14em", textTransform: "uppercase", fontWeight: 600, color: "var(--text-muted)" }}>
+                          Explore the Catalog
+                        </span>
+                      </div>
+                    )}
+                    <div style={gridStyle}>
+                      {remainingGarments.map(renderCard)}
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {/* ── Right: Try-On Studio — desktop only inline ── */}
