@@ -9,6 +9,8 @@ interface Garment {
   brand?: string;
   price: number;
   image_url: string;
+  url?: string;          // source product URL (Myntra / Amazon link)
+  attributes?: Record<string, string>;
 }
 
 type Phase = "idle" | "processing" | "result";
@@ -31,17 +33,36 @@ interface SessionContext {
   last_feedback: { job_id: string | null; is_positive: boolean | null };
 }
 
+// ── Colour filter config ───────────────────────────────────────────────
+const COLOUR_FILTERS = [
+  { label: "All",    value: "",        dot: "var(--border)" },
+  { label: "Black",  value: "black",   dot: "#1a1a1a" },
+  { label: "White",  value: "white",   dot: "#e5e5e5" },
+  { label: "Red",    value: "red",     dot: "#dc2626" },
+  { label: "Blue",   value: "blue",    dot: "#2563eb" },
+  { label: "Green",  value: "green",   dot: "#16a34a" },
+  { label: "Purple", value: "purple",  dot: "#7c3aed" },
+  { label: "Orange", value: "orange",  dot: "#ea580c" },
+  { label: "Grey",   value: "grey",    dot: "#6b7280" },
+];
+
+const PAGE_SIZE = 30;
+
 // ── Garment Card ───────────────────────────────────────────────────────
 function GarmentCard({
   item,
   isSelected,
   onSelect,
   onView,
+  isSuggested,
+  suggestionReason,
 }: {
   item: Garment;
   isSelected: boolean;
   onSelect: (id: string) => void;
   onView: (id: string) => void;
+  isSuggested?: boolean;
+  suggestionReason?: string;
 }) {
   return (
     <div
@@ -50,6 +71,7 @@ function GarmentCard({
         borderRadius: 2,
         overflow: "hidden",
         transition: "transform 0.22s ease, box-shadow 0.22s ease",
+        position: "relative",
       }}
       onMouseEnter={(e) => {
         onView(item.id);
@@ -62,6 +84,28 @@ function GarmentCard({
         (e.currentTarget as HTMLDivElement).style.boxShadow = "none";
       }}
     >
+      {/* AI Suggested badge */}
+      {isSuggested && (
+        <div
+          style={{
+            position: "absolute",
+            top: 7,
+            left: 7,
+            zIndex: 2,
+            background: "var(--gold)",
+            color: "#fff",
+            fontSize: "7px",
+            fontWeight: 700,
+            letterSpacing: "0.1em",
+            textTransform: "uppercase",
+            padding: "2px 6px",
+            borderRadius: 2,
+          }}
+        >
+          ✦ AI Pick
+        </div>
+      )}
+
       <div
         style={{
           width: "100%",
@@ -93,6 +137,7 @@ function GarmentCard({
           }
         />
       </div>
+
       <div style={{ padding: "9px 10px 11px" }}>
         <div
           style={{
@@ -120,6 +165,24 @@ function GarmentCard({
         >
           {item.title}
         </div>
+        {/* AI reason tooltip */}
+        {isSuggested && suggestionReason && (
+          <div
+            style={{
+              fontSize: "0.62rem",
+              color: "var(--gold)",
+              fontStyle: "italic",
+              lineHeight: 1.35,
+              marginBottom: 5,
+              overflow: "hidden",
+              display: "-webkit-box",
+              WebkitLineClamp: 2 as number,
+              WebkitBoxOrient: "vertical" as const,
+            }}
+          >
+            {suggestionReason}
+          </div>
+        )}
         <div
           style={{
             fontFamily: "var(--font-cormorant), serif",
@@ -131,6 +194,8 @@ function GarmentCard({
         >
           ₹{Number(item.price).toLocaleString("en-IN")}
         </div>
+
+        {/* Try This On button */}
         <button
           onClick={() => onSelect(item.id)}
           style={{
@@ -147,35 +212,69 @@ function GarmentCard({
             borderRadius: 1,
             cursor: "pointer",
             transition: "all 0.18s",
+            marginBottom: 5,
           }}
           onMouseEnter={(e) => {
             if (!isSelected) {
-              (e.currentTarget as HTMLButtonElement).style.borderColor =
-                "var(--text-head)";
-              (e.currentTarget as HTMLButtonElement).style.background =
-                "var(--text-head)";
+              (e.currentTarget as HTMLButtonElement).style.borderColor = "var(--text-head)";
+              (e.currentTarget as HTMLButtonElement).style.background = "var(--text-head)";
               (e.currentTarget as HTMLButtonElement).style.color = "var(--bg)";
             }
           }}
           onMouseLeave={(e) => {
             if (!isSelected) {
-              (e.currentTarget as HTMLButtonElement).style.borderColor =
-                "#c8bfb4";
-              (e.currentTarget as HTMLButtonElement).style.background =
-                "transparent";
-              (e.currentTarget as HTMLButtonElement).style.color =
-                "var(--text-body)";
+              (e.currentTarget as HTMLButtonElement).style.borderColor = "#c8bfb4";
+              (e.currentTarget as HTMLButtonElement).style.background = "transparent";
+              (e.currentTarget as HTMLButtonElement).style.color = "var(--text-body)";
             }
           }}
         >
           {isSelected ? "✓ Selected" : "Try This On"}
         </button>
+
+        {/* View Source link button */}
+        {item.url && (
+          <a
+            href={item.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              display: "block",
+              width: "100%",
+              padding: "5px 0",
+              fontFamily: "var(--font-jost), sans-serif",
+              fontSize: "9px",
+              fontWeight: 500,
+              letterSpacing: "0.1em",
+              textTransform: "uppercase",
+              border: "1px solid #c8bfb4",
+              background: "transparent",
+              color: "var(--text-muted)",
+              borderRadius: 1,
+              cursor: "pointer",
+              transition: "all 0.18s",
+              textAlign: "center",
+              textDecoration: "none",
+              boxSizing: "border-box",
+            }}
+            onMouseEnter={(e) => {
+              (e.currentTarget as HTMLAnchorElement).style.borderColor = "var(--gold)";
+              (e.currentTarget as HTMLAnchorElement).style.color = "var(--gold)";
+            }}
+            onMouseLeave={(e) => {
+              (e.currentTarget as HTMLAnchorElement).style.borderColor = "#c8bfb4";
+              (e.currentTarget as HTMLAnchorElement).style.color = "var(--text-muted)";
+            }}
+          >
+            ↗ View Source
+          </a>
+        )}
       </div>
     </div>
   );
 }
 
-// ── Inline Suggestion Card ─────────────────────────────────────────────
+// ── Inline Suggestion Card (in chat) ──────────────────────────────────
 function StylistSuggestionCard({
   garment,
   reason,
@@ -322,7 +421,7 @@ function StylistPanel({
   selectedGarmentId: string | null;
   onSelectGarment: (id: string) => void;
   onViewGarment: (id: string) => void;
-  onSuggest: (ids: string[]) => void;
+  onSuggest: (suggestions: SuggestionCard[]) => void;
   isOpen: boolean;
   onClose: () => void;
   isMobile: boolean;
@@ -393,11 +492,13 @@ function StylistPanel({
               : null,
             viewed_garment_ids: sessionCtx.viewed_garment_ids.slice(-20),
             last_feedback: sessionCtx.last_feedback,
+            // Pass current page garments as catalog context for the AI
             catalog_summary: garments.slice(0, 50).map((g) => ({
               id: g.id,
               title: g.title,
               brand: g.brand,
               price: g.price,
+              color: g.attributes?.color ?? "",
             })),
           },
         }),
@@ -428,10 +529,10 @@ function StylistPanel({
               const parsed = JSON.parse(data);
               if (parsed.token) {
                 accumulated += parsed.token;
-                // Strip the suggestion block from the live streaming display
+                // Strip suggestion block from live display
                 const liveText = accumulated
                   .replace(/__SUGGESTIONS__[\s\S]*?__END_SUGGESTIONS__/g, "")
-                  .replace(/__SUGGESTIONS__[\s\S]*/g, "") // partial block mid-stream
+                  .replace(/__SUGGESTIONS__[\s\S]*/g, "")
                   .trim();
                 setMessages((prev) => {
                   const next = [...prev];
@@ -445,8 +546,8 @@ function StylistPanel({
               }
               if (parsed.suggestions) {
                 finalSuggestions = parsed.suggestions;
-                // Push suggested IDs up to the catalog immediately
-                onSuggest(parsed.suggestions.map((s: SuggestionCard) => s.garment_id));
+                // Immediately push suggestions up to catalog
+                onSuggest(parsed.suggestions);
               }
             } catch { /* ignore malformed SSE */ }
           }
@@ -466,18 +567,24 @@ function StylistPanel({
           };
           return next;
         });
+
+        if (finalSuggestions.length > 0) {
+          onSuggest(finalSuggestions);
+        }
       } else {
         const data = await res.json();
+        const suggestions = data.suggestions || [];
         setMessages((prev) => {
           const next = [...prev];
           next[next.length - 1] = {
             role: "assistant",
             content: data.message || data.content || "No response.",
-            suggestions: data.suggestions || [],
+            suggestions,
             streaming: false,
           };
           return next;
         });
+        if (suggestions.length > 0) onSuggest(suggestions);
       }
     } catch (err: unknown) {
       if (err instanceof Error && err.name === "AbortError") return;
@@ -497,7 +604,7 @@ function StylistPanel({
     } finally {
       setIsStreaming(false);
     }
-  }, [input, isStreaming, messages, sessionCtx, garments]);
+  }, [input, isStreaming, messages, sessionCtx, garments, onSuggest]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -508,7 +615,6 @@ function StylistPanel({
 
   const garmentMap = new Map(garments.map((g) => [g.id, g]));
 
-  // On mobile: full-screen overlay drawer. On desktop: fixed left column.
   const panelStyle: React.CSSProperties = isMobile
     ? {
         position: "fixed",
@@ -572,7 +678,6 @@ function StylistPanel({
               AI Stylist
             </span>
           </div>
-          {/* Close button (mobile only) */}
           {isMobile && (
             <button
               onClick={onClose}
@@ -594,13 +699,7 @@ function StylistPanel({
             </button>
           )}
         </div>
-        <p
-          style={{
-            fontSize: "0.68rem",
-            color: "var(--text-muted)",
-            lineHeight: 1.4,
-          }}
-        >
+        <p style={{ fontSize: "0.68rem", color: "var(--text-muted)", lineHeight: 1.4 }}>
           Powered by Gemma 3 · Context-aware
         </p>
 
@@ -951,6 +1050,8 @@ function TryOnStudio({
   onClose: () => void;
   isMobile: boolean;
 }) {
+  const selectedGarment = garments.find((g) => g.id === selectedGarmentId) ?? null;
+
   const panelStyle: React.CSSProperties = isMobile
     ? {
         position: "fixed",
@@ -1153,6 +1254,42 @@ function TryOnStudio({
             Try It On
           </button>
         </div>
+
+        {/* View Source link for selected garment */}
+        {selectedGarment?.url && (
+          <a
+            href={selectedGarment.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              display: "block",
+              marginTop: 8,
+              padding: "7px 0",
+              fontFamily: "var(--font-jost), sans-serif",
+              fontSize: 9,
+              fontWeight: 500,
+              letterSpacing: "0.12em",
+              textTransform: "uppercase",
+              border: "1px solid var(--border)",
+              color: "var(--text-muted)",
+              background: "transparent",
+              borderRadius: 2,
+              textAlign: "center",
+              textDecoration: "none",
+              transition: "all 0.18s",
+            }}
+            onMouseEnter={(e) => {
+              (e.currentTarget as HTMLAnchorElement).style.borderColor = "var(--gold)";
+              (e.currentTarget as HTMLAnchorElement).style.color = "var(--gold)";
+            }}
+            onMouseLeave={(e) => {
+              (e.currentTarget as HTMLAnchorElement).style.borderColor = "var(--border)";
+              (e.currentTarget as HTMLAnchorElement).style.color = "var(--text-muted)";
+            }}
+          >
+            ↗ View on {selectedGarment.attributes?.platform ?? "Myntra"}
+          </a>
+        )}
       </div>
 
       {/* Result display */}
@@ -1337,9 +1474,18 @@ function TryOnStudio({
 
 // ── Main Page ──────────────────────────────────────────────────────────
 export default function Home() {
+  // All garments fetched (current page)
   const [garments, setGarments] = useState<Garment[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
   const [garmentLoading, setGarmentLoading] = useState(true);
   const [garmentError, setGarmentError] = useState(false);
+
+  // Pagination & filter state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [activeColour, setActiveColour] = useState("");
+
+  // AI suggestion state (lives here so catalog can read it)
+  const [aiSuggestions, setAiSuggestions] = useState<SuggestionCard[]>([]);
 
   const [selectedGarmentId, setSelectedGarmentId] = useState<string | null>(null);
   const [viewedGarmentIds, setViewedGarmentIds] = useState<string[]>([]);
@@ -1361,11 +1507,10 @@ export default function Home() {
   });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const catalogTopRef = useRef<HTMLDivElement>(null);
 
-  // ── Responsive state ──
   const [isMobile, setIsMobile] = useState(false);
   const [mobilePanelOpen, setMobilePanelOpen] = useState<"stylist" | "tryon" | null>(null);
-  const [aiSuggestedIds, setAiSuggestedIds] = useState<string[]>([]);
 
   useEffect(() => {
     const check = () => setIsMobile(window.innerWidth < 768);
@@ -1374,7 +1519,6 @@ export default function Home() {
     return () => window.removeEventListener("resize", check);
   }, []);
 
-  // Prevent body scroll when a mobile panel is open
   useEffect(() => {
     if (isMobile && mobilePanelOpen) {
       document.body.style.overflow = "hidden";
@@ -1383,6 +1527,48 @@ export default function Home() {
     }
     return () => { document.body.style.overflow = ""; };
   }, [isMobile, mobilePanelOpen]);
+
+  // ── Fetch garments whenever page or colour changes ─────────────────
+  useEffect(() => {
+    async function fetchGarments() {
+      setGarmentLoading(true);
+      setGarmentError(false);
+      // Clear AI suggestions on page/filter change so stale picks don't show
+      setAiSuggestions([]);
+      try {
+        const offset = (currentPage - 1) * PAGE_SIZE;
+        const colourParam = activeColour ? `&color=${encodeURIComponent(activeColour)}` : "";
+        const res = await fetch(`/api/garments?limit=${PAGE_SIZE}&offset=${offset}${colourParam}`);
+        const result = await res.json();
+        if (result?.data?.length) {
+          setGarments(result.data);
+          setTotalCount(result.count ?? result.data.length);
+        } else {
+          setGarments([]);
+          setTotalCount(0);
+          if (!activeColour) setGarmentError(true);
+        }
+      } catch {
+        setGarmentError(true);
+      } finally {
+        setGarmentLoading(false);
+      }
+    }
+    fetchGarments();
+  }, [currentPage, activeColour]);
+
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+
+  const goToPage = (page: number) => {
+    const clamped = Math.min(Math.max(1, page), totalPages);
+    setCurrentPage(clamped);
+    catalogTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const handleColourFilter = (colour: string) => {
+    setActiveColour(colour);
+    setCurrentPage(1);
+  };
 
   const selectedGarment = garments.find((g) => g.id === selectedGarmentId) ?? null;
   const sessionCtx: SessionContext = {
@@ -1396,25 +1582,6 @@ export default function Home() {
       if (prev.includes(id)) return prev;
       return [...prev, id];
     });
-  }, []);
-
-  useEffect(() => {
-    async function fetchGarments() {
-      try {
-        const res = await fetch("/api/garments?limit=100");
-        const result = await res.json();
-        if (result?.data?.length) {
-          setGarments(result.data);
-        } else {
-          setGarmentError(true);
-        }
-      } catch {
-        setGarmentError(true);
-      } finally {
-        setGarmentLoading(false);
-      }
-    }
-    fetchGarments();
   }, []);
 
   const applyFile = useCallback((file: File) => {
@@ -1510,6 +1677,37 @@ export default function Home() {
     }
   };
 
+  // ── Derived catalog split ──────────────────────────────────────────
+  const suggestedIds = new Set(aiSuggestions.map((s) => s.garment_id));
+  const suggestionReasonMap = new Map(aiSuggestions.map((s) => [s.garment_id, s.reason]));
+  const suggestedGarments = aiSuggestions
+    .map((s) => garments.find((g) => g.id === s.garment_id))
+    .filter(Boolean) as Garment[];
+  const remainingGarments = garments.filter((g) => !suggestedIds.has(g.id));
+
+  const gridStyle: React.CSSProperties = {
+    display: "grid",
+    gridTemplateColumns: isMobile
+      ? "repeat(2, 1fr)"
+      : "repeat(auto-fill, minmax(155px, 1fr))",
+    gap: isMobile ? 8 : 10,
+  };
+
+  const renderCard = (item: Garment, isSuggested = false) => (
+    <GarmentCard
+      key={item.id}
+      item={item}
+      isSelected={selectedGarmentId === item.id}
+      onSelect={(id) => {
+        setSelectedGarmentId(id);
+        if (isMobile) setMobilePanelOpen("tryon");
+      }}
+      onView={handleViewGarment}
+      isSuggested={isSuggested}
+      suggestionReason={suggestionReasonMap.get(item.id)}
+    />
+  );
+
   return (
     <>
       <style>{`
@@ -1521,6 +1719,14 @@ export default function Home() {
           0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
           30% { transform: translateY(-4px); opacity: 1; }
         }
+        @keyframes fadeIn {
+          from { opacity: 0; transform: translateY(6px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        .fade-in { animation: fadeIn 0.35s ease; }
+        .spinner { animation: spin 0.9s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .page-btn:hover { background: var(--text-head) !important; color: var(--bg) !important; border-color: var(--text-head) !important; }
       `}</style>
 
       {/* Navbar */}
@@ -1563,7 +1769,6 @@ export default function Home() {
           </span>
         </a>
 
-        {/* Desktop nav */}
         {!isMobile && (
           <nav style={{ display: "flex", gap: 4 }}>
             {["Stylist", "Wardrobe"].map((label) => (
@@ -1602,25 +1807,15 @@ export default function Home() {
           </nav>
         )}
 
-        {/* Mobile nav — icon buttons */}
         {isMobile && (
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            {/* Stylist button */}
             <button
               onClick={() => setMobilePanelOpen("stylist")}
               style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 5,
-                padding: "5px 10px",
-                borderRadius: 20,
-                border: "1px solid var(--border)",
-                background: "var(--cream)",
-                cursor: "pointer",
-                fontFamily: "var(--font-jost), sans-serif",
-                fontSize: "0.72rem",
-                fontWeight: 500,
-                color: "var(--text-head)",
+                display: "flex", alignItems: "center", gap: 5, padding: "5px 10px",
+                borderRadius: 20, border: "1px solid var(--border)", background: "var(--cream)",
+                cursor: "pointer", fontFamily: "var(--font-jost), sans-serif",
+                fontSize: "0.72rem", fontWeight: 500, color: "var(--text-head)",
               }}
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--gold)" strokeWidth="2">
@@ -1630,22 +1825,13 @@ export default function Home() {
               </svg>
               Stylist
             </button>
-            {/* Try-On button */}
             <button
               onClick={() => setMobilePanelOpen("tryon")}
               style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 5,
-                padding: "5px 10px",
-                borderRadius: 20,
-                border: "none",
-                background: "var(--text-head)",
-                cursor: "pointer",
-                fontFamily: "var(--font-jost), sans-serif",
-                fontSize: "0.72rem",
-                fontWeight: 600,
-                color: "#fff",
+                display: "flex", alignItems: "center", gap: 5, padding: "5px 10px",
+                borderRadius: 20, border: "none", background: "var(--text-head)",
+                cursor: "pointer", fontFamily: "var(--font-jost), sans-serif",
+                fontSize: "0.72rem", fontWeight: 600, color: "#fff",
               }}
             >
               Try On
@@ -1658,21 +1844,16 @@ export default function Home() {
       </header>
 
       {/* Main layout */}
-      <div
-        style={{
-          display: "flex",
-          height: "calc(100vh - 52px)",
-          overflow: "hidden",
-        }}
-      >
-        {/* ── Left: AI Stylist — desktop only inline ── */}
+      <div style={{ display: "flex", height: "calc(100vh - 52px)", overflow: "hidden" }}>
+
+        {/* ── Left: AI Stylist ── */}
         <StylistPanel
           garments={garments}
           sessionCtx={sessionCtx}
           selectedGarmentId={selectedGarmentId}
           onSelectGarment={(id) => setSelectedGarmentId(id)}
           onViewGarment={handleViewGarment}
-          onSuggest={(ids) => setAiSuggestedIds(ids)}
+          onSuggest={(suggestions) => setAiSuggestions(suggestions)}
           isOpen={mobilePanelOpen === "stylist"}
           onClose={() => setMobilePanelOpen(null)}
           isMobile={isMobile}
@@ -1682,142 +1863,309 @@ export default function Home() {
         <div
           style={{
             flex: 1,
-            padding: isMobile ? "14px 12px" : "18px 22px",
             overflowY: "auto",
             borderRight: isMobile ? "none" : "1px solid var(--border)",
           }}
         >
+          {/* ── Sticky catalog header: title + colour filter + pagination ── */}
           <div
+            ref={catalogTopRef}
             style={{
-              display: "flex",
-              alignItems: "baseline",
-              gap: 12,
-              marginBottom: 16,
-              flexWrap: "wrap",
+              position: "sticky",
+              top: 0,
+              zIndex: 5,
+              background: "var(--bg)",
+              borderBottom: "1px solid var(--border)",
+              padding: isMobile ? "10px 12px" : "12px 22px",
             }}
           >
-            <h1
-              style={{
-                fontFamily: "var(--font-cormorant), serif",
-                fontSize: isMobile ? "1.3rem" : "1.55rem",
-                fontWeight: 400,
-                color: "var(--text-head)",
-                lineHeight: 1,
-              }}
-            >
-              The Catalog
-            </h1>
-            <span style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
-              Select any piece to try it on instantly with AI
-            </span>
+            {/* Row 1: title */}
+            <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
+              <h1
+                style={{
+                  fontFamily: "var(--font-cormorant), serif",
+                  fontSize: isMobile ? "1.3rem" : "1.55rem",
+                  fontWeight: 400,
+                  color: "var(--text-head)",
+                  lineHeight: 1,
+                }}
+              >
+                The Catalog
+              </h1>
+              <span style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
+                Select any piece to try it on instantly with AI
+              </span>
+              {totalCount > 0 && (
+                <span style={{ fontSize: "0.7rem", color: "var(--text-muted)", marginLeft: "auto" }}>
+                  {totalCount} items · page {currentPage}/{totalPages}
+                </span>
+              )}
+            </div>
+
+            {/* Row 2: colour filter pills */}
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+              <span style={{ fontSize: "0.65rem", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--text-muted)", marginRight: 2 }}>
+                Filter:
+              </span>
+              {COLOUR_FILTERS.map((cf) => {
+                const isActive = activeColour === cf.value;
+                return (
+                  <button
+                    key={cf.value}
+                    onClick={() => handleColourFilter(cf.value)}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 5,
+                      padding: "3px 10px",
+                      borderRadius: 20,
+                      border: isActive ? "1px solid var(--gold)" : "1px solid var(--border)",
+                      background: isActive ? "rgba(184,147,90,0.1)" : "transparent",
+                      color: isActive ? "var(--gold)" : "var(--text-muted)",
+                      fontSize: "0.68rem",
+                      fontWeight: isActive ? 600 : 400,
+                      cursor: "pointer",
+                      transition: "all 0.18s",
+                      fontFamily: "var(--font-jost), sans-serif",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: "50%",
+                        background: cf.dot,
+                        border: cf.value === "white" ? "1px solid #ccc" : "none",
+                        flexShrink: 0,
+                      }}
+                    />
+                    {cf.label}
+                  </button>
+                );
+              })}
+              {aiSuggestions.length > 0 && (
+                <button
+                  onClick={() => setAiSuggestions([])}
+                  style={{
+                    marginLeft: "auto",
+                    padding: "3px 10px",
+                    borderRadius: 20,
+                    border: "1px solid var(--border)",
+                    background: "transparent",
+                    color: "var(--text-muted)",
+                    fontSize: "0.65rem",
+                    cursor: "pointer",
+                    fontFamily: "var(--font-jost), sans-serif",
+                  }}
+                >
+                  ✕ Clear AI picks
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* ── Derived arrays for split catalog ── */}
-          {(() => {
-            const suggestedSet = new Set(aiSuggestedIds);
-            const suggestedGarments = aiSuggestedIds
-              .map((id) => garments.find((g) => g.id === id))
-              .filter(Boolean) as Garment[];
-            const remainingGarments = garments.filter((g) => !suggestedSet.has(g.id));
+          {/* ── Catalog body ── */}
+          <div style={{ padding: isMobile ? "14px 12px" : "18px 22px" }}>
 
-            const gridStyle: React.CSSProperties = {
-              display: "grid",
-              gridTemplateColumns: isMobile
-                ? "repeat(2, 1fr)"
-                : "repeat(auto-fill, minmax(155px, 1fr))",
-              gap: isMobile ? 8 : 10,
-            };
+            {/* Loading */}
+            {garmentLoading && (
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: 200, gap: 12 }}>
+                <div className="spinner" style={{ width: 26, height: 26, borderRadius: "50%", border: "2px solid var(--border)", borderTopColor: "var(--gold)" }} />
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading catalog…</span>
+              </div>
+            )}
 
-            const renderCard = (item: Garment) => (
-              <GarmentCard
-                key={item.id}
-                item={item}
-                isSelected={selectedGarmentId === item.id}
-                onSelect={(id) => {
-                  setSelectedGarmentId(id);
-                  if (isMobile) setMobilePanelOpen("tryon");
-                }}
-                onView={handleViewGarment}
-              />
-            );
+            {/* Error */}
+            {!garmentLoading && garmentError && (
+              <p style={{ textAlign: "center", color: "#ef4444", fontSize: 13 }}>
+                Could not load catalog. Check API connection.
+              </p>
+            )}
 
-            return (
+            {/* Empty (colour filter yielded nothing) */}
+            {!garmentLoading && !garmentError && garments.length === 0 && (
+              <div style={{ textAlign: "center", padding: "40px 0" }}>
+                <p style={{ color: "var(--text-muted)", fontSize: 13 }}>
+                  No {activeColour} garments found.
+                </p>
+                <button
+                  onClick={() => handleColourFilter("")}
+                  style={{
+                    marginTop: 12, padding: "6px 16px", borderRadius: 20,
+                    border: "1px solid var(--border)", background: "transparent",
+                    color: "var(--text-muted)", fontSize: 12, cursor: "pointer",
+                    fontFamily: "var(--font-jost), sans-serif",
+                  }}
+                >
+                  Clear filter
+                </button>
+              </div>
+            )}
+
+            {!garmentLoading && !garmentError && garments.length > 0 && (
               <>
-                {/* Loading / error states */}
-                {garmentLoading && (
-                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: 200, gap: 12 }}>
-                    <div className="spinner" style={{ width: 26, height: 26, borderRadius: "50%", border: "2px solid var(--border)", borderTopColor: "var(--gold)" }} />
-                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading catalog…</span>
-                  </div>
-                )}
-                {garmentError && (
-                  <p style={{ textAlign: "center", color: "#ef4444", fontSize: 13 }}>
-                    Could not load catalog. Check API connection.
-                  </p>
-                )}
-                {!garmentLoading && !garmentError && garments.length === 0 && (
-                  <p style={{ textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>
-                    No garments found.
-                  </p>
-                )}
-
-                {/* ── Stylist Picks section ── */}
+                {/* ── AI Stylist Picks section ── */}
                 {suggestedGarments.length > 0 && (
-                  <div style={{ marginBottom: 24 }}>
-                    <div style={{
-                      display: "flex", alignItems: "center", gap: 8,
-                      marginBottom: 12, paddingBottom: 8,
-                      borderBottom: "1px solid var(--border)",
-                    }}>
-                      <span style={{ fontSize: "0.65rem", letterSpacing: "0.14em", textTransform: "uppercase", fontWeight: 600, color: "var(--gold)" }}>
-                        ✦ Stylist Picks
+                  <div style={{ marginBottom: 28 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        marginBottom: 12,
+                        paddingBottom: 10,
+                        borderBottom: "1px solid var(--border)",
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: "0.65rem",
+                          letterSpacing: "0.14em",
+                          textTransform: "uppercase",
+                          fontWeight: 700,
+                          color: "var(--gold)",
+                        }}
+                      >
+                        ✦ Stylist Picks for You
                       </span>
                       <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>
-                        recommended for you
+                        — recommended by AI based on your request
                       </span>
-                      <button
-                        onClick={() => setAiSuggestedIds([])}
-                        style={{
-                          marginLeft: "auto", background: "none", border: "none",
-                          cursor: "pointer", fontSize: 11, color: "var(--text-muted)",
-                          padding: "2px 6px", borderRadius: 2,
-                        }}
-                        title="Clear stylist picks"
-                      >
-                        ✕ clear
-                      </button>
                     </div>
                     <div style={gridStyle}>
-                      {suggestedGarments.map(renderCard)}
+                      {suggestedGarments.map((item) => renderCard(item, true))}
                     </div>
                   </div>
                 )}
 
-                {/* ── Full catalog section ── */}
-                {!garmentLoading && (
-                  <div>
-                    {suggestedGarments.length > 0 && (
-                      <div style={{
-                        display: "flex", alignItems: "center", gap: 8,
-                        marginBottom: 12, paddingBottom: 8,
+                {/* ── Explore the Catalog section ── */}
+                <div>
+                  {suggestedGarments.length > 0 && (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        marginBottom: 12,
+                        paddingBottom: 10,
                         borderBottom: "1px solid var(--border)",
-                      }}>
-                        <span style={{ fontSize: "0.65rem", letterSpacing: "0.14em", textTransform: "uppercase", fontWeight: 600, color: "var(--text-muted)" }}>
-                          Explore the Catalog
-                        </span>
-                      </div>
-                    )}
-                    <div style={gridStyle}>
-                      {remainingGarments.map(renderCard)}
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: "0.65rem",
+                          letterSpacing: "0.14em",
+                          textTransform: "uppercase",
+                          fontWeight: 600,
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        Explore the Catalog
+                      </span>
                     </div>
+                  )}
+                  <div style={gridStyle}>
+                    {remainingGarments.map((item) => renderCard(item, false))}
+                  </div>
+                </div>
+
+                {/* ── Pagination ── */}
+                {totalPages > 1 && (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 6,
+                      marginTop: 32,
+                      paddingBottom: 24,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    {/* Prev */}
+                    <button
+                      className="page-btn"
+                      onClick={() => goToPage(currentPage - 1)}
+                      disabled={currentPage === 1}
+                      style={{
+                        padding: "6px 14px",
+                        borderRadius: 2,
+                        border: "1px solid var(--border)",
+                        background: "transparent",
+                        color: currentPage === 1 ? "var(--border)" : "var(--text-muted)",
+                        fontSize: 11,
+                        cursor: currentPage === 1 ? "not-allowed" : "pointer",
+                        fontFamily: "var(--font-jost), sans-serif",
+                        letterSpacing: "0.08em",
+                        transition: "all 0.18s",
+                      }}
+                    >
+                      ← Prev
+                    </button>
+
+                    {/* Page number pills */}
+                    {Array.from({ length: totalPages }, (_, i) => i + 1)
+                      .filter((p) => p === 1 || p === totalPages || Math.abs(p - currentPage) <= 1)
+                      .reduce<(number | "…")[]>((acc, p, idx, arr) => {
+                        if (idx > 0 && p - (arr[idx - 1] as number) > 1) acc.push("…");
+                        acc.push(p);
+                        return acc;
+                      }, [])
+                      .map((p, idx) =>
+                        p === "…" ? (
+                          <span key={`ellipsis-${idx}`} style={{ fontSize: 12, color: "var(--text-muted)", padding: "0 2px" }}>…</span>
+                        ) : (
+                          <button
+                            key={p}
+                            className="page-btn"
+                            onClick={() => goToPage(p as number)}
+                            style={{
+                              width: 32,
+                              height: 32,
+                              borderRadius: 2,
+                              border: currentPage === p ? "1px solid var(--gold)" : "1px solid var(--border)",
+                              background: currentPage === p ? "var(--gold)" : "transparent",
+                              color: currentPage === p ? "#fff" : "var(--text-muted)",
+                              fontSize: 11,
+                              cursor: "pointer",
+                              fontFamily: "var(--font-jost), sans-serif",
+                              fontWeight: currentPage === p ? 600 : 400,
+                              transition: "all 0.18s",
+                            }}
+                          >
+                            {p}
+                          </button>
+                        )
+                      )}
+
+                    {/* Next */}
+                    <button
+                      className="page-btn"
+                      onClick={() => goToPage(currentPage + 1)}
+                      disabled={currentPage === totalPages}
+                      style={{
+                        padding: "6px 14px",
+                        borderRadius: 2,
+                        border: "1px solid var(--border)",
+                        background: "transparent",
+                        color: currentPage === totalPages ? "var(--border)" : "var(--text-muted)",
+                        fontSize: 11,
+                        cursor: currentPage === totalPages ? "not-allowed" : "pointer",
+                        fontFamily: "var(--font-jost), sans-serif",
+                        letterSpacing: "0.08em",
+                        transition: "all 0.18s",
+                      }}
+                    >
+                      Next →
+                    </button>
                   </div>
                 )}
               </>
-            );
-          })()}
+            )}
+          </div>
         </div>
 
-        {/* ── Right: Try-On Studio — desktop only inline ── */}
+        {/* ── Right: Try-On Studio ── */}
         <TryOnStudio
           garments={garments}
           selectedGarmentId={selectedGarmentId}
