@@ -46,7 +46,7 @@ const COLOUR_FILTERS = [
   { label: "Grey",   value: "grey",    dot: "#6b7280" },
 ];
 
-const PAGE_SIZE = 30;
+const PAGE_SIZE = 50;
 
 // ── Garment Card ───────────────────────────────────────────────────────
 function GarmentCard({
@@ -1474,14 +1474,17 @@ function TryOnStudio({
 
 // ── Main Page ──────────────────────────────────────────────────────────
 export default function Home() {
-  // All garments fetched (current page)
+  // All garments fetched (infinite scroll)
   const [garments, setGarments] = useState<Garment[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [garmentLoading, setGarmentLoading] = useState(true);
   const [garmentError, setGarmentError] = useState(false);
 
-  // Pagination & filter state
-  const [currentPage, setCurrentPage] = useState(1);
+  // Infinite scroll state
+  const [currentOffset, setCurrentOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement>(null);
   const [activeColour, setActiveColour] = useState("");
 
   // AI suggestion state (lives here so catalog can read it)
@@ -1528,24 +1531,28 @@ export default function Home() {
     return () => { document.body.style.overflow = ""; };
   }, [isMobile, mobilePanelOpen]);
 
-  // ── Fetch garments whenever page or colour changes ─────────────────
+  // ── Initial + colour-change fetch ────────────────────────────────
   useEffect(() => {
-    async function fetchGarments() {
+    async function fetchInitial() {
       setGarmentLoading(true);
       setGarmentError(false);
-      // Clear AI suggestions on page/filter change so stale picks don't show
       setAiSuggestions([]);
+      setGarments([]);
+      setCurrentOffset(0);
+      setHasMore(true);
       try {
-        const offset = (currentPage - 1) * PAGE_SIZE;
         const colourParam = activeColour ? `&color=${encodeURIComponent(activeColour)}` : "";
-        const res = await fetch(`/api/garments?limit=${PAGE_SIZE}&offset=${offset}${colourParam}`);
+        const res = await fetch(`/api/garments?limit=${PAGE_SIZE}&offset=0${colourParam}`);
         const result = await res.json();
         if (result?.data?.length) {
           setGarments(result.data);
           setTotalCount(result.count ?? result.data.length);
+          setCurrentOffset(result.data.length);
+          setHasMore(result.data.length < (result.count ?? result.data.length));
         } else {
           setGarments([]);
           setTotalCount(0);
+          setHasMore(false);
           if (!activeColour) setGarmentError(true);
         }
       } catch {
@@ -1554,20 +1561,46 @@ export default function Home() {
         setGarmentLoading(false);
       }
     }
-    fetchGarments();
-  }, [currentPage, activeColour]);
+    fetchInitial();
+  }, [activeColour]);
 
-  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+  // ── Load more on scroll ───────────────────────────────────────────
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const colourParam = activeColour ? `&color=${encodeURIComponent(activeColour)}` : "";
+      const res = await fetch(`/api/garments?limit=${PAGE_SIZE}&offset=${currentOffset}${colourParam}`);
+      const result = await res.json();
+      if (result?.data?.length) {
+        setGarments(prev => [...prev, ...result.data]);
+        const newOffset = currentOffset + result.data.length;
+        setCurrentOffset(newOffset);
+        setHasMore(newOffset < (result.count ?? 0));
+      } else {
+        setHasMore(false);
+      }
+    } catch {
+      // silently fail — user can scroll again
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, hasMore, currentOffset, activeColour]);
 
-  const goToPage = (page: number) => {
-    const clamped = Math.min(Math.max(1, page), totalPages);
-    setCurrentPage(clamped);
-    catalogTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
+  // ── IntersectionObserver for sentinel ────────────────────────────
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => { if (entries[0].isIntersecting) loadMore(); },
+      { threshold: 0.1 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loadMore]);
 
   const handleColourFilter = (colour: string) => {
     setActiveColour(colour);
-    setCurrentPage(1);
   };
 
   const selectedGarment = garments.find((g) => g.id === selectedGarmentId) ?? null;
@@ -1726,7 +1759,6 @@ export default function Home() {
         .fade-in { animation: fadeIn 0.35s ease; }
         .spinner { animation: spin 0.9s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
-        .page-btn:hover { background: var(--text-head) !important; color: var(--bg) !important; border-color: var(--text-head) !important; }
       `}</style>
 
       {/* Navbar */}
@@ -1897,7 +1929,7 @@ export default function Home() {
               </span>
               {totalCount > 0 && (
                 <span style={{ fontSize: "0.7rem", color: "var(--text-muted)", marginLeft: "auto" }}>
-                  {totalCount} items · page {currentPage}/{totalPages}
+                  {totalCount} items
                 </span>
               )}
             </div>
@@ -2069,95 +2101,16 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* ── Pagination ── */}
-                {totalPages > 1 && (
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 6,
-                      marginTop: 32,
-                      paddingBottom: 24,
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    {/* Prev */}
-                    <button
-                      className="page-btn"
-                      onClick={() => goToPage(currentPage - 1)}
-                      disabled={currentPage === 1}
-                      style={{
-                        padding: "6px 14px",
-                        borderRadius: 2,
-                        border: "1px solid var(--border)",
-                        background: "transparent",
-                        color: currentPage === 1 ? "var(--border)" : "var(--text-muted)",
-                        fontSize: 11,
-                        cursor: currentPage === 1 ? "not-allowed" : "pointer",
-                        fontFamily: "var(--font-jost), sans-serif",
-                        letterSpacing: "0.08em",
-                        transition: "all 0.18s",
-                      }}
-                    >
-                      ← Prev
-                    </button>
-
-                    {/* Page number pills */}
-                    {Array.from({ length: totalPages }, (_, i) => i + 1)
-                      .filter((p) => p === 1 || p === totalPages || Math.abs(p - currentPage) <= 1)
-                      .reduce<(number | "…")[]>((acc, p, idx, arr) => {
-                        if (idx > 0 && p - (arr[idx - 1] as number) > 1) acc.push("…");
-                        acc.push(p);
-                        return acc;
-                      }, [])
-                      .map((p, idx) =>
-                        p === "…" ? (
-                          <span key={`ellipsis-${idx}`} style={{ fontSize: 12, color: "var(--text-muted)", padding: "0 2px" }}>…</span>
-                        ) : (
-                          <button
-                            key={p}
-                            className="page-btn"
-                            onClick={() => goToPage(p as number)}
-                            style={{
-                              width: 32,
-                              height: 32,
-                              borderRadius: 2,
-                              border: currentPage === p ? "1px solid var(--gold)" : "1px solid var(--border)",
-                              background: currentPage === p ? "var(--gold)" : "transparent",
-                              color: currentPage === p ? "#fff" : "var(--text-muted)",
-                              fontSize: 11,
-                              cursor: "pointer",
-                              fontFamily: "var(--font-jost), sans-serif",
-                              fontWeight: currentPage === p ? 600 : 400,
-                              transition: "all 0.18s",
-                            }}
-                          >
-                            {p}
-                          </button>
-                        )
-                      )}
-
-                    {/* Next */}
-                    <button
-                      className="page-btn"
-                      onClick={() => goToPage(currentPage + 1)}
-                      disabled={currentPage === totalPages}
-                      style={{
-                        padding: "6px 14px",
-                        borderRadius: 2,
-                        border: "1px solid var(--border)",
-                        background: "transparent",
-                        color: currentPage === totalPages ? "var(--border)" : "var(--text-muted)",
-                        fontSize: 11,
-                        cursor: currentPage === totalPages ? "not-allowed" : "pointer",
-                        fontFamily: "var(--font-jost), sans-serif",
-                        letterSpacing: "0.08em",
-                        transition: "all 0.18s",
-                      }}
-                    >
-                      Next →
-                    </button>
+                {/* ── Infinite scroll sentinel ── */}
+                <div ref={sentinelRef} style={{ height: 1 }} />
+                {loadingMore && (
+                  <div style={{ textAlign: "center", padding: "24px 0", color: "var(--text-muted)", fontSize: "0.75rem", letterSpacing: "0.1em" }}>
+                    Loading more…
+                  </div>
+                )}
+                {!hasMore && garments.length > 0 && (
+                  <div style={{ textAlign: "center", padding: "24px 0", color: "var(--text-muted)", fontSize: "0.7rem", letterSpacing: "0.1em" }}>
+                    — end of catalog —
                   </div>
                 )}
               </>
