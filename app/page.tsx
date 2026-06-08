@@ -10,7 +10,27 @@ interface Garment {
   price: number;
   image_url: string;
   url?: string;          // source product URL (Myntra / Amazon link)
+  platform?: string;     // 'amazon' | 'myntra' | 'ajio' | 'flipkart'
   attributes?: Record<string, string>;
+}
+
+// ── Platform display config ────────────────────────────────────────────
+function getPlatformLabel(platform?: string, url?: string): string {
+  if (platform) {
+    const p = platform.toLowerCase();
+    if (p === "myntra")   return "View on Myntra";
+    if (p === "amazon")   return "View on Amazon";
+    if (p === "ajio")     return "View on AJIO";
+    if (p === "flipkart") return "View on Flipkart";
+  }
+  // Fallback: infer from URL
+  if (url) {
+    if (url.includes("myntra"))   return "View on Myntra";
+    if (url.includes("amazon"))   return "View on Amazon";
+    if (url.includes("ajio"))     return "View on AJIO";
+    if (url.includes("flipkart")) return "View on Flipkart";
+  }
+  return "View Source";
 }
 
 type Phase = "idle" | "processing" | "result";
@@ -266,7 +286,7 @@ function GarmentCard({
               (e.currentTarget as HTMLAnchorElement).style.color = "var(--text-muted)";
             }}
           >
-            ↗ View Source
+            ↗ {getPlatformLabel(item.platform, item.url)}
           </a>
         )}
       </div>
