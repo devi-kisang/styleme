@@ -1486,6 +1486,9 @@ export default function Home() {
   const [loadingMore, setLoadingMore] = useState(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const [activeColour, setActiveColour] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
 
   // AI suggestion state (lives here so catalog can read it)
   const [aiSuggestions, setAiSuggestions] = useState<SuggestionCard[]>([]);
@@ -1603,6 +1606,29 @@ export default function Home() {
     setActiveColour(colour);
   };
 
+  // ── Search debounce (300ms) ───────────────────────────────────────
+  const handleSearchChange = (val: string) => {
+    setSearchQuery(val);
+    if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    searchDebounceRef.current = setTimeout(() => setDebouncedSearch(val), 300);
+  };
+
+  // ── Client-side filtered garments ────────────────────────────────
+  const filteredGarments = debouncedSearch.trim()
+    ? garments.filter((g) => {
+        const q = debouncedSearch.toLowerCase();
+        const haystack = [
+          g.title,
+          g.brand ?? "",
+          g.attributes?.color ?? "",
+          g.attributes?.material ?? "",
+          g.attributes?.category ?? "",
+          g.attributes?.fit ?? "",
+        ].join(" ").toLowerCase();
+        return haystack.includes(q);
+      })
+    : garments;
+
   const selectedGarment = garments.find((g) => g.id === selectedGarmentId) ?? null;
   const sessionCtx: SessionContext = {
     selected_garment: selectedGarment,
@@ -1716,7 +1742,7 @@ export default function Home() {
   const suggestedGarments = aiSuggestions
     .map((s) => garments.find((g) => g.id === s.garment_id))
     .filter(Boolean) as Garment[];
-  const remainingGarments = garments.filter((g) => !suggestedIds.has(g.id));
+  const remainingGarments = filteredGarments.filter((g) => !suggestedIds.has(g.id));
 
   const gridStyle: React.CSSProperties = {
     display: "grid",
@@ -1929,7 +1955,7 @@ export default function Home() {
               </span>
               {totalCount > 0 && (
                 <span style={{ fontSize: "0.7rem", color: "var(--text-muted)", marginLeft: "auto" }}>
-                  {totalCount} items
+                  {debouncedSearch.trim() ? `${filteredGarments.length} of ${totalCount} items` : `${totalCount} items`}
                 </span>
               )}
             </div>
@@ -1994,6 +2020,46 @@ export default function Home() {
                 </button>
               )}
             </div>
+
+            {/* Row 3: search bar */}
+            <div style={{ marginTop: 10, position: "relative" }}>
+              <input
+                type="text"
+                placeholder="Search catalog… e.g. black jacket, green pant, silk saree"
+                value={searchQuery}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "7px 36px 7px 12px",
+                  borderRadius: 2,
+                  border: "1px solid var(--border)",
+                  background: "var(--bg-card)",
+                  color: "var(--text-head)",
+                  fontSize: "0.75rem",
+                  fontFamily: "var(--font-jost), sans-serif",
+                  outline: "none",
+                  transition: "border-color 0.18s",
+                  boxSizing: "border-box",
+                }}
+                onFocus={(e) => (e.target.style.borderColor = "var(--gold)")}
+                onBlur={(e) => (e.target.style.borderColor = "var(--border)")}
+              />
+              {searchQuery ? (
+                <button
+                  onClick={() => handleSearchChange("")}
+                  style={{
+                    position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)",
+                    background: "none", border: "none", cursor: "pointer",
+                    color: "var(--text-muted)", fontSize: 14, lineHeight: 1, padding: 0,
+                  }}
+                >✕</button>
+              ) : (
+                <span style={{
+                  position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)",
+                  color: "var(--text-muted)", fontSize: 13, pointerEvents: "none",
+                }}>⌕</span>
+              )}
+            </div>
           </div>
 
           {/* ── Catalog body ── */}
@@ -2012,6 +2078,26 @@ export default function Home() {
               <p style={{ textAlign: "center", color: "#ef4444", fontSize: 13 }}>
                 Could not load catalog. Check API connection.
               </p>
+            )}
+
+            {/* Empty (search yielded nothing) */}
+            {!garmentLoading && !garmentError && garments.length > 0 && filteredGarments.length === 0 && (
+              <div style={{ textAlign: "center", padding: "40px 0" }}>
+                <p style={{ color: "var(--text-muted)", fontSize: 13 }}>
+                  No results for &ldquo;{debouncedSearch}&rdquo;.
+                </p>
+                <button
+                  onClick={() => handleSearchChange("")}
+                  style={{
+                    marginTop: 12, padding: "6px 16px", borderRadius: 20,
+                    border: "1px solid var(--border)", background: "transparent",
+                    color: "var(--text-muted)", fontSize: 12, cursor: "pointer",
+                    fontFamily: "var(--font-jost), sans-serif",
+                  }}
+                >
+                  Clear search
+                </button>
+              </div>
             )}
 
             {/* Empty (colour filter yielded nothing) */}
@@ -2151,4 +2237,3 @@ export default function Home() {
       </div>
     </>
   );
-}
