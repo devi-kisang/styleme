@@ -1534,7 +1534,7 @@ export default function Home() {
     return () => { document.body.style.overflow = ""; };
   }, [isMobile, mobilePanelOpen]);
 
-  // ── Initial + colour-change fetch ────────────────────────────────
+  // ── Initial + colour-change + search fetch ───────────────────────
   useEffect(() => {
     async function fetchInitial() {
       setGarmentLoading(true);
@@ -1544,8 +1544,9 @@ export default function Home() {
       setCurrentOffset(0);
       setHasMore(true);
       try {
-        const colourParam = activeColour ? `&color=${encodeURIComponent(activeColour)}` : "";
-        const res = await fetch(`/api/garments?limit=${PAGE_SIZE}&offset=0${colourParam}`);
+        const colourParam = (!debouncedSearch.trim() && activeColour) ? `&color=${encodeURIComponent(activeColour)}` : "";
+        const searchParam = debouncedSearch.trim() ? `&search=${encodeURIComponent(debouncedSearch.trim())}` : "";
+        const res = await fetch(`/api/garments?limit=${PAGE_SIZE}&offset=0${colourParam}${searchParam}`);
         const result = await res.json();
         if (result?.data?.length) {
           setGarments(result.data);
@@ -1556,7 +1557,7 @@ export default function Home() {
           setGarments([]);
           setTotalCount(0);
           setHasMore(false);
-          if (!activeColour) setGarmentError(true);
+          if (!activeColour && !debouncedSearch.trim()) setGarmentError(true);
         }
       } catch {
         setGarmentError(true);
@@ -1565,15 +1566,16 @@ export default function Home() {
       }
     }
     fetchInitial();
-  }, [activeColour]);
+  }, [activeColour, debouncedSearch]);
 
   // ── Load more on scroll ───────────────────────────────────────────
   const loadMore = useCallback(async () => {
     if (loadingMore || !hasMore) return;
     setLoadingMore(true);
     try {
-      const colourParam = activeColour ? `&color=${encodeURIComponent(activeColour)}` : "";
-      const res = await fetch(`/api/garments?limit=${PAGE_SIZE}&offset=${currentOffset}${colourParam}`);
+      const colourParam = (!debouncedSearch.trim() && activeColour) ? `&color=${encodeURIComponent(activeColour)}` : "";
+      const searchParam = debouncedSearch.trim() ? `&search=${encodeURIComponent(debouncedSearch.trim())}` : "";
+      const res = await fetch(`/api/garments?limit=${PAGE_SIZE}&offset=${currentOffset}${colourParam}${searchParam}`);
       const result = await res.json();
       if (result?.data?.length) {
         setGarments(prev => [...prev, ...result.data]);
@@ -1588,7 +1590,7 @@ export default function Home() {
     } finally {
       setLoadingMore(false);
     }
-  }, [loadingMore, hasMore, currentOffset, activeColour]);
+  }, [loadingMore, hasMore, currentOffset, activeColour, debouncedSearch]);
 
   // ── IntersectionObserver for sentinel ────────────────────────────
   useEffect(() => {
@@ -1606,28 +1608,15 @@ export default function Home() {
     setActiveColour(colour);
   };
 
-  // ── Search debounce (300ms) ───────────────────────────────────────
+  // ── Search debounce (400ms) → triggers backend refetch ──────────
   const handleSearchChange = (val: string) => {
     setSearchQuery(val);
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
-    searchDebounceRef.current = setTimeout(() => setDebouncedSearch(val), 300);
+    searchDebounceRef.current = setTimeout(() => setDebouncedSearch(val), 400);
   };
 
-  // ── Client-side filtered garments ────────────────────────────────
-  const filteredGarments = debouncedSearch.trim()
-    ? garments.filter((g) => {
-        const q = debouncedSearch.toLowerCase();
-        const haystack = [
-          g.title,
-          g.brand ?? "",
-          g.attributes?.color ?? "",
-          g.attributes?.material ?? "",
-          g.attributes?.category ?? "",
-          g.attributes?.fit ?? "",
-        ].join(" ").toLowerCase();
-        return haystack.includes(q);
-      })
-    : garments;
+  // ── filteredGarments = all garments (filtering done server-side) ─
+  const filteredGarments = garments;
 
   const selectedGarment = garments.find((g) => g.id === selectedGarmentId) ?? null;
   const sessionCtx: SessionContext = {
@@ -2084,7 +2073,7 @@ export default function Home() {
             {!garmentLoading && !garmentError && garments.length > 0 && filteredGarments.length === 0 && (
               <div style={{ textAlign: "center", padding: "40px 0" }}>
                 <p style={{ color: "var(--text-muted)", fontSize: 13 }}>
-                  No results for &ldquo;{debouncedSearch}&rdquo;.
+                  No results for &ldquo;{debouncedSearch}&rdquo; in the catalog.
                 </p>
                 <button
                   onClick={() => handleSearchChange("")}
