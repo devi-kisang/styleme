@@ -32,9 +32,9 @@ StyleMe has gone through several versions. This table records what each one used
 
 | Version | Date | Try-on model | Assistant model | Hosting and notes |
 |---|---|---|---|---|
-| v1 | June 2026 (project report) | FASHN `vton-v1.5` (as released) | Gemma 3 27B | Rented GPU nodes (Lightning AI); URLs injected through environment variables |
-| v2 | [date] | FASHN `vton-v1.5` [or fine-tuned variant] | Gemma 4 (multimodal) | [what changed, e.g. self-hosted, new prompts] |
-| v3 | [date] | [model] | [Gemma 3 / Gemma 4] | [what changed] |
+| v1 | March 2026 (project report) | FASHN `vton-v1.5` (as released) | Gemma 3 27B | Rented GPU nodes (Lightning AI); URLs injected through environment variables |
+| v2 | April | FASHN `vton-v1.5` [fine-tuned variant] | Gemma 4 (multimodal) |  self-hosted, prompt filtering |
+| v3 | April | [model] | [Gemma 3 / Gemma 4] | Web app. live(aggregated products, ai assistant, try-on feature |
 
 **Licensing note:** Gemma is an open-weight model released under Google's Gemma Terms of Use. For FASHN `vton-v1.5`, see its model card for the current licence before reusing it commercially.
 
